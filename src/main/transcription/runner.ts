@@ -52,6 +52,8 @@ export interface StartJobOptions {
   speakerCountHint?: SpeakerCountHint;
   /** The provider's id from an earlier attempt, to collect instead of submitting again. */
   resumeId?: string;
+  /** The result behind resumeId already reached this job once, and its cost with it. */
+  costCounted?: boolean;
   /** The History row already exists and is reused. */
   isRetry?: boolean;
 }
@@ -77,6 +79,7 @@ export async function retryJob(jobId: string): Promise<void> {
     language: job.language,
     speakerCountHint,
     resumeId: job.provider_job_id ?? undefined,
+    costCounted: job.provider_job_id !== null && job.duration_s !== null,
     isRetry: true,
   });
 }
@@ -176,6 +179,8 @@ export async function startJob(opts: StartJobOptions): Promise<void> {
     // must omit costUsd entirely, never send a computed $0 — see costUsd in
     // renderer/hooks/useTranscriptionJob.ts.
     let runningCostUsd: number | undefined;
+    // Fetching a finished job again is free, so its cost must not be added twice.
+    let costCounted = opts.costCounted ?? false;
 
     // Multi-chunk jobs (openai, google) need chunk-prefixed speaker labels so
     // that Speaker 0 from chunk 0 and Speaker 0 from chunk 1 are distinct keys
@@ -194,6 +199,7 @@ export async function startJob(opts: StartJobOptions): Promise<void> {
           language, diarize: true, speakerCountHint, jobId,
           resumeId: opts.resumeId,
           onRemoteJob: (remoteId) => {
+            costCounted = false; // submitted again: a new charge
             // Losing the id only costs the ability to resume; it must not cost the job.
             try { setProviderJobId(jobId, remoteId); }
             catch (idError) { log.warn(`Job ${jobId}: could not store the provider job id: ${idError}`); }
@@ -261,7 +267,7 @@ export async function startJob(opts: StartJobOptions): Promise<void> {
               // fall back to a fabricated 0, and never touch cost_usd/runningCostUsd.
               log.warn(`Job ${jobId}: chunk ${i} usage.kind ('${cr.usage.kind}') doesn't match what ${provider} bills on — cost unknown, skipping cost update`);
             } else {
-              updateJobCost(jobId, increment);
+              if (!costCounted) updateJobCost(jobId, increment);
               runningCostUsd = (runningCostUsd ?? 0) + increment;
             }
           } catch (costError) {

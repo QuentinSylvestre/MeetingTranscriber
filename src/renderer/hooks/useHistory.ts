@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
+import type { I18nKey } from '../i18n';
 import type { Job } from '../../shared/ipc-types';
 
 export function useHistory() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<I18nKey | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -14,7 +15,7 @@ export function useHistory() {
       setJobs(loaded);
     } catch (err) {
       console.error('useHistory load error:', err);
-      setError(err instanceof Error ? err.message : String(err));
+      setError('history_load_error');
     } finally {
       setLoading(false);
     }
@@ -23,7 +24,13 @@ export function useHistory() {
   useEffect(() => { refresh(); }, [refresh]);
 
   const deleteJob = useCallback(async (jobId: string) => {
-    await window.electronAPI.invoke('db:delete-job', { id: jobId });
+    try {
+      await window.electronAPI.invoke('db:delete-job', { id: jobId });
+    } catch (err) {
+      console.error('useHistory delete error:', err);
+      setError('history_delete_error');
+      return;
+    }
     await refresh();
   }, [refresh]);
 

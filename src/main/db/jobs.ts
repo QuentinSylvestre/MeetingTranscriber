@@ -12,9 +12,17 @@ export function createJob(job: NewJob): void {
   `).run({ speaker_hint: null, ...job });
 }
 
-/** Remembers (or forgets, with null) the provider's own id for this job. */
+/**
+ * Remembers (or forgets, with null) the provider's own id for this job. A different id is a
+ * new, separately billed submission, so the length recorded with the previous one goes too:
+ * startJob() reads a recorded length as "this submission's cost is already counted".
+ */
 export function setProviderJobId(id: string, providerJobId: string | null): void {
-  getDb().prepare('UPDATE jobs SET provider_job_id = @providerJobId WHERE id = @id').run({ id, providerJobId });
+  getDb().prepare(`
+    UPDATE jobs SET provider_job_id = @providerJobId,
+      duration_s = CASE WHEN provider_job_id IS @providerJobId THEN duration_s ELSE NULL END
+    WHERE id = @id
+  `).run({ id, providerJobId });
 }
 
 /** Puts a failed job back to pending. Turn ids are derived from the job id, so leftovers would collide. */

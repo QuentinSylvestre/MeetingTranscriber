@@ -556,6 +556,36 @@ describe('retrying a failed job', () => {
     expect(transcribeFile.mock.calls[0][1]).toMatchObject({ resumeId: 'tx', speakerCountHint: { mode: 'exact', count: 4 } });
   });
 
+  describe('when the provider reports a result', () => {
+    const result = [{ chunkIndex: 0, turns: [], usage: { kind: 'duration' as const, seconds: 3600 } }];
+
+    it('does not add the cost again if the same result was already counted, but still shows it', async () => {
+      const { jobs, transcribeFile, run } = await retry({ provider_job_id: 'tx', duration_s: 3600 as never });
+      transcribeFile.mockResolvedValue(result);
+      await run();
+      expect(jobs.updateJobCost).not.toHaveBeenCalled();
+      expect((await getProgressPayloads()).some(p => (p.costUsd ?? 0) > 0)).toBe(true);
+    });
+
+    it('adds the cost if the earlier attempt stopped before the result arrived', async () => {
+      const { jobs, transcribeFile, run } = await retry({ provider_job_id: 'tx' });
+      transcribeFile.mockResolvedValue(result);
+      await run();
+      expect(jobs.updateJobCost).toHaveBeenCalledTimes(1);
+    });
+
+    it('adds the cost if the provider had lost the job and it was submitted again', async () => {
+      const { jobs, transcribeFile, run } = await retry({ provider_job_id: 'tx', duration_s: 3600 as never });
+      transcribeFile.mockImplementation(async (_file: string, options: { onRemoteJob: (id: string | null) => void }) => {
+        options.onRemoteJob(null);
+        options.onRemoteJob('tx-2');
+        return result;
+      });
+      await run();
+      expect(jobs.updateJobCost).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('uses the provider now chosen in Settings when nothing was submitted', async () => {
     const { getProvider, transcribeFile, run } = await retry({});
     await run();

@@ -95,7 +95,7 @@ export default function HistoryView({ onOpenJob, onRetryJob }: HistoryViewProps)
         </div>
       </div>
 
-      {error && <p className="text-error text-sm mb-4">{error}</p>}
+      {error && <p role="alert" className="text-error text-sm mb-4">{t(error)}</p>}
 
       {jobs.length === 0 && !error && (
         <div style={{

@@ -6,7 +6,7 @@ import { useSpeakerCountHint } from '../hooks/useSpeakerCountHint';
 import type { SpeakerCountMode } from '../hooks/useSpeakerCountHint';
 import type { RecorderError, RecorderErrorCode } from '../hooks/useRecorder';
 import { formatDuration } from '../hooks/recorderSession';
-import { formatDateTime } from '../../shared/format';
+import { fileErrorReason, formatDateTime, type AppLanguage } from '../../shared/format';
 import type { I18nKey } from '../i18n';
 import { PROVIDER_NAMES, PROVIDER_LABELS, SECRET_KEY_NAMES } from '../../shared/ipc-types';
 import type { ProviderName } from '../../shared/ipc-types';
@@ -30,8 +30,9 @@ const RECORDER_ERROR_KEY: Record<RecorderErrorCode, I18nKey> = {
 };
 
 /** The translated sentence for an error, with the specifics a user can act on filled in. */
-function describeRecorderError(err: RecorderError, t: (key: I18nKey) => string): string {
-  return t(RECORDER_ERROR_KEY[err.code]).replace('{{detail}}', err.detail ?? '');
+function describeRecorderError(err: RecorderError, t: (key: I18nKey) => string, lang: AppLanguage): string {
+  const detail = err.detail ?? '';
+  return t(RECORDER_ERROR_KEY[err.code]).replace('{{detail}}', fileErrorReason(detail, lang) ?? detail);
 }
 
 export default function RecordView({ onStart }: RecordViewProps): React.ReactElement {
@@ -138,7 +139,7 @@ export default function RecordView({ onStart }: RecordViewProps): React.ReactEle
   // Chromium reports one audioinput entry per device even before labels are unlocked,
   // so an empty list means there is genuinely no microphone — not merely a hidden one.
   const noMicrophone = devicesEnumerated && devices.length === 0;
-  const displayError = recorderError ? describeRecorderError(recorderError, t) : error;
+  const displayError = recorderError ? describeRecorderError(recorderError, t, lang) : error;
   const isCapturing = status === 'recording' || status === 'paused';
   // Speech peaks around 0.1-0.3, so a linear bar would barely leave the left edge.
   // The square root spreads the quiet end out enough to see the meter move at all.

@@ -106,6 +106,15 @@ describe.skipIf(!Database)('jobs CRUD', () => {
     expect(() => saveTranscript([turn])).not.toThrow();
   });
 
+  it('forgets the recorded length when the provider job changes, so a new submission is billed again', async () => {
+    const { getJob, setProviderJobId, updateJobStatus } = await import('../../src/main/db/jobs');
+    updateJobStatus('job-retry', 'failed', 'unknown', 60);
+    setProviderJobId('job-retry', 'tx'); // unchanged
+    expect(getJob('job-retry')?.duration_s).toBe(60);
+    setProviderJobId('job-retry', 'tx-2');
+    expect(getJob('job-retry')).toMatchObject({ provider_job_id: 'tx-2', duration_s: null, cost_usd: 0.1 });
+  });
+
   it('updates job status', async () => {
     const { updateJobStatus, getJob } = await import('../../src/main/db/jobs');
     updateJobStatus('job-001', 'done', null, 130.5);

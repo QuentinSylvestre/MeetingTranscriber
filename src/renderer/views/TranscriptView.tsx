@@ -171,7 +171,7 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
         </div>
       </div>
 
-      {error && <p className="text-error text-sm mb-4">{error}</p>}
+      {error && <p role="alert" className="text-error text-sm mb-4">{t(error)}</p>}
       {notice && <p role={notice.failed ? 'alert' : 'status'} className={`text-sm mb-4 ${notice.failed ? 'text-error' : 'text-success'}`}>
         {notice.text}{notice.filePath && <> <span className="selectable" style={{ overflowWrap: 'anywhere' }}>{notice.filePath}</span></>}
       </p>}

@@ -10,6 +10,7 @@ vi.mock('../../src/main/settings/store', () => ({
 }));
 
 import { msg, msgList } from '../../src/main/messages';
+import { fileErrorReason } from '../../src/shared/format';
 
 beforeEach(() => { h.lang = 'en'; h.throws = false; });
 
@@ -41,5 +42,19 @@ describe('main-process messages', () => {
       expect(fr.length).toBe(en.length);
       expect(fr.every(label => label.length > 0)).toBe(true);
     }
+  });
+});
+
+describe('file errors', () => {
+  it.each([
+    ["Error invoking remote method 'settings:copy-upload': Error: ENOENT: no such file or directory, copyfile 'E:\\a.mp3'", 'introuvable'],
+    ['ENOSPC: no space left on device, write', 'le disque est plein'],
+    ["EBUSY: resource busy or locked, open 'C:\\a.mp3'", 'accès refusé'],
+    ['EPERM: operation not permitted', 'accès refusé'],
+  ])('explains %s in plain French', (raw, expected) => {
+    expect(fileErrorReason(raw, 'fr')).toContain(expected);
+  });
+  it('leaves anything else to the caller', () => {
+    expect(fileErrorReason('Something else', 'fr')).toBeNull();
   });
 });

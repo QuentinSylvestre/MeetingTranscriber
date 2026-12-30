@@ -30,6 +30,7 @@ import log from 'electron-log';
 import { loopbackAvailable } from './loopback';
 import { getPreference } from '../settings/store';
 import { writeRecordingMarker, clearRecordingMarker } from './recovery';
+import { fileErrorReason } from '../../shared/format';
 import { msg } from '../messages';
 
 // __dirname is not available in ESM; derive from import.meta.url.
@@ -196,7 +197,9 @@ async function beginRecording(jobId: string, audioPath: string): Promise<void> {
   try {
     fs.mkdirSync(dir, { recursive: true });
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    log.error(`Recordings folder unusable: ${raw}`);
+    const reason = fileErrorReason(raw, getPreference('appLanguage')) ?? raw;
     throw new Error(msg('folder_unusable', { dir, reason }));
   }
 

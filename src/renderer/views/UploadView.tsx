@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useSettings } from '../hooks/useSettings';
 import { useI18n } from '../hooks/useI18n';
 import { useSpeakerCountHint } from '../hooks/useSpeakerCountHint';
+import { fileErrorReason } from '../../shared/format';
 import type { SpeakerCountMode } from '../hooks/useSpeakerCountHint';
 import { PROVIDER_NAMES, PROVIDER_LABELS, SECRET_KEY_NAMES } from '../../shared/ipc-types';
 import type { ProviderName } from '../../shared/ipc-types';
@@ -20,7 +21,7 @@ interface SelectedFile {
 }
 
 export default function UploadView({ onStart }: UploadViewProps): React.ReactElement {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [selected, setSelected] = useState<SelectedFile | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<ProviderName>('assemblyai');
   const [language, setLanguage] = useState<'fr'|'en'|'auto'>('fr');
@@ -113,7 +114,9 @@ export default function UploadView({ onStart }: UploadViewProps): React.ReactEle
         speakerCountHint: hint,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      console.error('Could not copy the chosen file', err);
+      const reason = fileErrorReason(String(err), lang);
+      setError(reason ? t('upload_error_copy').replace('{{reason}}', reason) : t('upload_error_copy_unknown'));
       setSubmitting(false);
     }
   };
