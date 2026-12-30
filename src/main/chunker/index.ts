@@ -40,8 +40,11 @@ function getFfmpegPath(): string {
  */
 const NO_CHUNK_PROVIDERS: ProviderName[] = ['assemblyai', 'elevenlabs'];
 
-const CHUNK_DURATION_S = 1000; // 1000-second chunks (safe margin under OpenAI 1500s limit)
-const CHUNK_DURATION_MS = CHUNK_DURATION_S * 1000;
+/** Seconds per chunk, each with a margin under the provider's limit with speaker labels. */
+const CHUNK_DURATION_S: Partial<Record<ProviderName, number>> = {
+  openai: 1000, // limit 1500 s
+  google: 840, // limit 900 s
+};
 
 /**
  * Split audio file into chunks for providers that require it.
@@ -92,6 +95,7 @@ export async function chunkAudio(
     fs.unlinkSync(path.join(outputDir, f));
   }
 
+  const chunkDurationS = CHUNK_DURATION_S[provider] ?? 840;
   const outputPattern = path.join(outputDir, 'chunk_%03d.mp3');
   const ffmpegPath = getFfmpegPath();
 
@@ -102,7 +106,7 @@ export async function chunkAudio(
   const args = [
     '-i', inputPath,
     '-f', 'segment',
-    '-segment_time', String(CHUNK_DURATION_S),
+    '-segment_time', String(chunkDurationS),
     '-reset_timestamps', '1',
     '-acodec', 'libmp3lame',
     '-ab', '128k',
@@ -110,7 +114,7 @@ export async function chunkAudio(
     outputPattern,
   ];
 
-  log.info(`Chunking audio: ${inputPath} -> ${outputPattern} (${CHUNK_DURATION_S}s chunks)`);
+  log.info(`Chunking audio: ${inputPath} -> ${outputPattern} (${chunkDurationS}s chunks)`);
 
   await runFfmpeg(ffmpegPath, args);
 
@@ -126,7 +130,7 @@ export async function chunkAudio(
   }
 
   log.info(`Chunking complete: ${files.length} chunks in ${outputDir}`);
-  return { paths: files, chunkDurationMs: CHUNK_DURATION_MS };
+  return { paths: files, chunkDurationMs: chunkDurationS * 1000 };
 }
 
 // F4: Added timeout (default 30 min) to prevent runFfmpeg from hanging indefinitely.

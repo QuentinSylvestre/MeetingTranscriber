@@ -6,14 +6,14 @@ import type { ProviderUsage } from '../../src/main/providers/types';
 const rates = DEFAULT_PRICING_RATES;
 
 describe('calculateTranscriptionCost', () => {
-  it('AssemblyAI Universal-3.5-Pro tier (modelUsed absent) — hand-computed', () => {
+  it('AssemblyAI main-model tier (modelUsed absent) — hand-computed', () => {
     const usage: ProviderUsage = { kind: 'duration', seconds: 3600 };
     // (3600/3600) * (0.21 + 0.02) = 0.23
     expect(calculateTranscriptionCost('assemblyai', usage, rates)).toBeCloseTo(0.23, 10);
   });
 
-  it('AssemblyAI Universal-3.5-Pro tier (modelUsed explicit)', () => {
-    const usage: ProviderUsage = { kind: 'duration', seconds: 1800, modelUsed: 'universal-3-5-pro' };
+  it('AssemblyAI main-model tier (modelUsed explicit)', () => {
+    const usage: ProviderUsage = { kind: 'duration', seconds: 1800, modelUsed: 'assemblyai-stt-3-7' };
     // (1800/3600) * (0.21 + 0.02) = 0.5 * 0.23 = 0.115
     expect(calculateTranscriptionCost('assemblyai', usage, rates)).toBeCloseTo(0.115, 10);
   });
@@ -33,8 +33,8 @@ describe('calculateTranscriptionCost', () => {
 
   it('ElevenLabs — hand-computed', () => {
     const usage: ProviderUsage = { kind: 'duration', seconds: 1800 };
-    // (1800/3600) * 0.22 = 0.11
-    expect(calculateTranscriptionCost('elevenlabs', usage, rates)).toBeCloseTo(0.11, 10);
+    // (1800/3600) * 0.20 = 0.10
+    expect(calculateTranscriptionCost('elevenlabs', usage, rates)).toBeCloseTo(0.10, 10);
   });
 
   it('ElevenLabs with a usage.kind mismatch (tokens) returns null, not NaN or 0', () => {
@@ -47,8 +47,8 @@ describe('calculateTranscriptionCost', () => {
 
   it('OpenAI transcribe — hand-computed (audioTokens present but not consumed)', () => {
     const usage: ProviderUsage = { kind: 'tokens', inputTokens: 1_000_000, outputTokens: 500_000, audioTokens: 900_000 };
-    // (1e6/1e6)*2.50 + (5e5/1e6)*10.00 = 2.50 + 5.00 = 7.50
-    expect(calculateTranscriptionCost('openai', usage, rates)).toBeCloseTo(7.5, 10);
+    // (1e6/1e6)*6.00 + (5e5/1e6)*10.00 = 6.00 + 5.00 = 11.00
+    expect(calculateTranscriptionCost('openai', usage, rates)).toBeCloseTo(11.0, 10);
   });
 
   it('OpenAI with a usage.kind mismatch (duration) returns null, not NaN, 0, or a throw', () => {
@@ -62,8 +62,8 @@ describe('calculateTranscriptionCost', () => {
 
   it('Google — hand-computed', () => {
     const usage: ProviderUsage = { kind: 'tokens', inputTokens: 2_000_000, outputTokens: 1_000_000 };
-    // (2e6/1e6)*2.00 + (1e6/1e6)*12.00 = 4.00 + 12.00 = 16.00
-    expect(calculateTranscriptionCost('google', usage, rates)).toBeCloseTo(16.0, 10);
+    // (2e6/1e6)*1.25 + (1e6/1e6)*7.50 = 2.50 + 7.50 = 10.00
+    expect(calculateTranscriptionCost('google', usage, rates)).toBeCloseTo(10.0, 10);
   });
 
   it('Google with a usage.kind mismatch (duration usage passed to a token-based provider) returns null, not NaN, 0, or a throw', () => {
@@ -79,25 +79,25 @@ describe('calculateTranscriptionCost', () => {
 describe('calculateSummaryCost', () => {
   it('hand-computed with a cached-token discount applied', () => {
     const usage = { inputTokens: 1_000_000, outputTokens: 500_000, cachedTokens: 200_000 };
-    // non-cached: 800_000 -> 0.8 * 4.00 = 3.2
-    // cached: 200_000 -> 0.2 * 0.40 = 0.08
-    // output: 500_000 -> 0.5 * 20.00 = 10.0
-    // total: 13.28
-    expect(calculateSummaryCost(usage, rates)).toBeCloseTo(13.28, 10);
+    // non-cached: 800_000 -> 0.8 * 2.00 = 1.6
+    // cached: 200_000 -> 0.2 * 0.10 = 0.02
+    // output: 500_000 -> 0.5 * 10.00 = 5.0
+    // total: 6.62
+    expect(calculateSummaryCost(usage, rates)).toBeCloseTo(6.62, 10);
   });
 
   it('hand-computed with no cachedTokens field (defaults to 0 cached)', () => {
     const usage = { inputTokens: 1_000_000, outputTokens: 500_000 };
-    // 1.0 * 4.00 + 0 * 0.40 + 0.5 * 20.00 = 4.00 + 0 + 10.00 = 14.00
-    expect(calculateSummaryCost(usage, rates)).toBeCloseTo(14.0, 10);
+    // 1.0 * 2.00 + 0 * 0.10 + 0.5 * 10.00 = 2.00 + 0 + 5.00 = 7.00
+    expect(calculateSummaryCost(usage, rates)).toBeCloseTo(7.0, 10);
   });
 
   it('clamps cachedTokens > inputTokens so the cost never goes negative', () => {
     const usage = { inputTokens: 100_000, outputTokens: 50_000, cachedTokens: 500_000 };
     // cached clamped to 100_000; non-cached: 0
-    // 0 * 4.00 + 0.1 * 0.40 + 0.05 * 20.00 = 0 + 0.04 + 1.00 = 1.04
+    // 0 * 2.00 + 0.1 * 0.10 + 0.05 * 10.00 = 0 + 0.01 + 0.50 = 0.51
     const cost = calculateSummaryCost(usage, rates);
-    expect(cost).toBeCloseTo(1.04, 10);
+    expect(cost).toBeCloseTo(0.51, 10);
     expect(cost).toBeGreaterThanOrEqual(0);
   });
 });

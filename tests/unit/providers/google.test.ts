@@ -117,7 +117,7 @@ describe('GoogleProvider', () => {
     expect(interactionsCall[0]).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
 
     const body = JSON.parse(interactionsCall[1].body as string);
-    expect(body.model).toBe('gemini-3.5-transcribe');
+    expect(body.model).toBe('gemini-transcribe-1');
     expect(body.input[0].type).toBe('audio');
     expect(body.generation_config.transcription_config.mode.diarization_mode).toBe('speaker');
     expect(body.generation_config.transcription_config.mode.timestamp_granularities).toContain('word');

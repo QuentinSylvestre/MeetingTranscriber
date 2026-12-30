@@ -5,11 +5,12 @@ import { useSpeakerCountHint } from '../hooks/useSpeakerCountHint';
 import type { SpeakerCountMode } from '../hooks/useSpeakerCountHint';
 import { PROVIDER_NAMES, PROVIDER_LABELS, SECRET_KEY_NAMES } from '../../shared/ipc-types';
 import type { ProviderName } from '../../shared/ipc-types';
+import type { StartRequest } from '../hooks/useTranscriptionJob';
 
 const ACCEPTED_EXTENSIONS = ['.mp3', '.mp4', '.wav', '.m4a', '.ogg'];
 
 interface UploadViewProps {
-  onJobQueued?: (jobId: string, audioPath: string) => void;
+  onStart?: (request: StartRequest) => void;
 }
 
 interface SelectedFile {
@@ -18,7 +19,7 @@ interface SelectedFile {
   srcPath: string; // absolute path — from drag (.path) or native picker dialog
 }
 
-export default function UploadView({ onJobQueued }: UploadViewProps): React.ReactElement {
+export default function UploadView({ onStart }: UploadViewProps): React.ReactElement {
   const { t } = useI18n();
   const [selected, setSelected] = useState<SelectedFile | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<ProviderName>('assemblyai');
@@ -102,17 +103,7 @@ export default function UploadView({ onJobQueued }: UploadViewProps): React.Reac
         fileName: selected.name,
       }) as string;
 
-      // Navigate to progress view BEFORE starting the job so JobProgressView
-      // is mounted and its transcription:progress listener is registered before
-      // the runner fires any events. Yield with setTimeout(0) to let React flush
-      // the navigation re-render before the runner sends its first progress event.
-      onJobQueued?.(jobId, destPath);
-      // Wait for React to flush the navigation re-render and JobProgressView to mount
-      // its transcription:progress listener before the runner starts firing events.
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-
-      // Fire and forget — errors are surfaced via transcription:progress 'Error:' event
-      void window.electronAPI.invoke('transcription:start-job', {
+      onStart?.({
         jobId,
         title: title.trim() || selected.name.replace(/\.[^.]+$/, ''),
         audioPath: destPath,

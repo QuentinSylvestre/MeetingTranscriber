@@ -2,6 +2,9 @@ import { app, dialog, BrowserWindow } from 'electron';
 import log from 'electron-log';
 import { autoUpdater } from 'electron-updater';
 import { getStatus as getRecorderStatus } from './recorder/index';
+import { getActiveJobId } from './transcription/runner';
+import { isSummaryBusy } from './ipc/summary';
+import { msg, msgList } from './messages';
 
 let _initialized = false;
 
@@ -26,18 +29,18 @@ export function initAutoUpdater(getMainWindow: () => BrowserWindow | null): void
     log.info(`Update ${info.version} downloaded`);
     const win = getMainWindow();
     if (!win) return; // install silently on next quit via autoInstallOnAppQuit
-    // Offering a restart in the middle of a meeting is an invitation to lose it. The update
-    // still installs on the next quit.
-    if (getRecorderStatus() !== 'idle') return;
+    // Offering a restart in the middle of a meeting, a transcription or a paid summary is
+    // an invitation to lose it. The update still installs on the next quit.
+    if (getRecorderStatus() !== 'idle' || getActiveJobId() !== null || isSummaryBusy()) return;
     const { response } = await dialog.showMessageBox(win, {
       type: 'info',
-      message: `Update ${info.version} downloaded`,
-      detail: 'Restart now to install it, or it will install automatically the next time you quit.',
-      buttons: ['Restart Now', 'Later'],
+      message: msg('update_ready_message', { version: info.version }),
+      detail: msg('update_ready_detail'),
+      buttons: msgList('update_ready_buttons'),
       defaultId: 0,
       cancelId: 1,
     });
-    if (response === 0) autoUpdater.quitAndInstall();
+    if (response === 0) autoUpdater.quitAndInstall(true, true); // no installer windows, then reopen
   });
 
   autoUpdater.checkForUpdates().catch((err: Error) => {

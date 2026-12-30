@@ -62,7 +62,7 @@ export function registerRecoveredRecording(audioPath: string): boolean {
     model: '',
     language: getPreference('defaultLanguage'),
     status: 'failed',
-    error_msg: msg('recovered_error'),
+    error_msg: 'recording_interrupted',
     chunk_count: 1,
   });
   return true;

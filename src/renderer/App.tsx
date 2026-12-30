@@ -9,6 +9,7 @@ import ErrorBoundaryWithI18n from './components/ErrorBoundaryWithI18n';
 import Sidebar from './components/Sidebar';
 import { useSettings } from './hooks/useSettings';
 import { useSummary } from './hooks/useSummary';
+import { isRunning, useTranscriptionJob } from './hooks/useTranscriptionJob';
 import type { Job } from '../shared/ipc-types';
 
 type View = 'record' | 'upload' | 'progress' | 'transcript' | 'history' | 'settings';
@@ -17,12 +18,14 @@ export default function App(): React.ReactElement {
   const [currentView, setCurrentView] = useState<View>('upload');
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeJobAudioPath, setActiveJobAudioPath] = useState<string | null>(null);
-  // True only while a transcription job is actively running (progress view).
-  // Viewing a completed transcript from history must not trigger the indicator.
-  const [isTranscribing, setIsTranscribing] = useState(false);
 
   const { getPreference } = useSettings();
   const summary = useSummary();
+  const transcription = useTranscriptionJob((finished) => {
+    setActiveJobId(finished.jobId);
+    setActiveJobAudioPath(finished.audioPath);
+    setCurrentView('transcript');
+  });
 
   // Apply stored font-size preference on mount via CSS variables.
   // Two tiers: --font-size-base (content) and --font-size-ui (chrome = base−1px).
@@ -37,20 +40,18 @@ export default function App(): React.ReactElement {
     return () => { alive = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Called by RecordView when a recording has been stopped, flushed, and a
-  // transcription job has been queued. Navigate straight to progress.
-  const handleJobStarted = (jobId: string, audioPath: string): void => {
-    setActiveJobId(jobId);
-    setActiveJobAudioPath(audioPath);
-    setIsTranscribing(true);
+  const handleStart = (request: Parameters<typeof transcription.start>[0]): void => {
+    transcription.start(request);
     setCurrentView('progress');
+  };
+
+  const handleRetry = (job: Pick<Job, 'id' | 'audio_path'>): void => {
+    void transcription.retry(job).then(() => setCurrentView('progress'));
   };
 
   const handleOpenJob = (job: Job): void => {
     setActiveJobId(job.id);
     setActiveJobAudioPath(job.audio_path);
-    // Opening a completed job from history is not an active transcription.
-    setIsTranscribing(false);
     setCurrentView('transcript');
   };
 
@@ -60,14 +61,16 @@ export default function App(): React.ReactElement {
         <Sidebar
           currentView={currentView}
           onNavigate={setCurrentView}
-          isJobActive={isTranscribing}
+          isJobActive={isRunning(transcription.job)}
         />
         <main className="main-content">
-          {currentView === 'progress' && activeJobId ? (
+          {currentView === 'progress' && transcription.job ? (
             <JobProgressView
-              jobId={activeJobId}
-              onComplete={() => { setIsTranscribing(false); setCurrentView('transcript'); }}
-              onCancel={() => { setIsTranscribing(false); setCurrentView('record'); }}
+              job={transcription.job}
+              onCancelJob={transcription.cancel}
+              onRetry={() => handleRetry({ id: transcription.job!.jobId, audio_path: transcription.job!.audioPath })}
+              onClose={() => setCurrentView('history')}
+              onOpenSettings={() => setCurrentView('settings')}
             />
           ) : currentView === 'transcript' && activeJobId && activeJobAudioPath ? (
             <TranscriptView jobId={activeJobId} audioPath={activeJobAudioPath}
@@ -79,15 +82,11 @@ export default function App(): React.ReactElement {
           ) : currentView === 'settings' ? (
             <SettingsView />
           ) : currentView === 'upload' ? (
-            <UploadView onJobQueued={(jobId, audioPath) => {
-              setActiveJobId(jobId);
-              setActiveJobAudioPath(audioPath);
-              setCurrentView('progress');
-            }} />
+            <UploadView onStart={handleStart} />
           ) : currentView === 'record' ? (
-            <RecordView onJobStarted={handleJobStarted} />
+            <RecordView onStart={handleStart} />
           ) : currentView === 'history' ? (
-            <HistoryView onOpenJob={handleOpenJob} />
+            <HistoryView onOpenJob={handleOpenJob} onRetryJob={handleRetry} />
           ) : null}
         </main>
       </div>

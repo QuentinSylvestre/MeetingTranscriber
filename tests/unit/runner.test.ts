@@ -22,6 +22,9 @@ vi.mock('../../src/main/db/jobs', () => ({
   createJob: vi.fn(),
   updateJobStatus: vi.fn(),
   updateJobCost: vi.fn(),
+  getJob: vi.fn(),
+  resetJobForRetry: vi.fn(),
+  setProviderJobId: vi.fn(),
 }));
 vi.mock('../../src/main/db/transcript', () => ({
   saveTranscript: vi.fn(),
@@ -63,7 +66,7 @@ vi.mock('fs', async (importOriginal) => {
 
 // Reads back the accumulated transcription:progress payloads sent so far in the
 // current module lifetime, via the fake window installed by the 'electron' mock above.
-async function getProgressPayloads(): Promise<Array<{ jobId: string; status: string; costUsd?: number }>> {
+async function getProgressPayloads(): Promise<Array<import('../../src/shared/ipc-types').TranscriptionProgress>> {
   const { BrowserWindow } = await import('electron');
   const win = BrowserWindow.getAllWindows()[0] as unknown as { webContents: { send: ReturnType<typeof vi.fn> } };
   return win.webContents.send.mock.calls.map(call => call[1]);
@@ -90,7 +93,7 @@ describe('runner chunk prefix logic', () => {
     const mockAdapter = {
       name: 'openai',
       transcribeFile: vi.fn().mockImplementation((_filePath: string, _opts: unknown, onProgress: (s: string) => void) => {
-        onProgress('done');
+        onProgress('transcribing');
         return Promise.resolve([
           { chunkIndex: 0, turns: [{ speakerLabel: 'Speaker 0', startMs: 0, endMs: 1000, text: 'Hello' }] },
         ]);
@@ -353,7 +356,7 @@ describe('runner cost/duration bookkeeping', () => {
 
     expect(mockAdapter.transcribeFile).toHaveBeenCalledTimes(1); // chunk 1 never started
     expect(vi.mocked(updateJobCost).mock.calls).toEqual([['test-cost-cancel', 4.4]]);
-    expect(vi.mocked(updateJobStatus).mock.calls).toContainEqual(['test-cost-cancel', 'failed', 'Cancelled by user']);
+    expect(vi.mocked(updateJobStatus).mock.calls).toContainEqual(['test-cost-cancel', 'failed', 'cancelled']);
     // Existing (unchanged, out-of-scope-for-this-phase) behavior: a cancelled job
     // returns before saveTranscript is ever called, so the partial transcript text
     // itself is not persisted — only its cost is, via the updateJobCost call above,
@@ -361,7 +364,7 @@ describe('runner cost/duration bookkeeping', () => {
     expect(saveTranscript).not.toHaveBeenCalled();
 
     const payloads = await getProgressPayloads();
-    expect(payloads.at(-1)).toEqual({ jobId: 'test-cost-cancel', status: 'Cancelled', costUsd: undefined });
+    expect(payloads.at(-1)).toEqual({ jobId: 'test-cost-cancel', stage: 'cancelled' });
   });
 
   it('routes a real-adapter-style rejected cancel (AbortError) through the failure path, keeping prior chunks\u2019 cost', async () => {
@@ -403,13 +406,9 @@ describe('runner cost/duration bookkeeping', () => {
 
     // Chunk 0's cost was already recorded before chunk 1's request rejected.
     expect(vi.mocked(updateJobCost).mock.calls).toEqual([['test-cost-cancel-reject', 4.4]]);
-    // The rejection is caught by startJob's outer catch (not the clean
-    // signal.aborted branch), so the job ends 'failed'. Note (pre-existing,
-    // out-of-scope-for-this-fix behavior): the outer catch surfaces the raw
-    // AbortError text as a generic failure rather than recognizing it as a
-    // user-initiated cancellation, so a real mid-fetch cancel is shown to the
-    // user as an error rather than as "Cancelled by user".
-    expect(vi.mocked(updateJobStatus).mock.calls.at(-1)?.[1]).toBe('failed');
+    // The abort signal, not the error text, is what makes this a cancellation.
+    expect(vi.mocked(updateJobStatus).mock.calls.at(-1)).toEqual(['test-cost-cancel-reject', 'failed', 'cancelled']);
+    expect((await getProgressPayloads()).at(-1)).toEqual({ jobId: 'test-cost-cancel-reject', stage: 'cancelled' });
   });
 
   it('shows no cost anywhere when the job fails before any chunk completes', async () => {
@@ -521,6 +520,86 @@ describe('runner cost/duration bookkeeping', () => {
     // runningCostUsd is still unset (no prior chunk set it) — the payload must
     // start at undefined, never a computed 0.
     expect(payloads.every(p => p.costUsd === undefined)).toBe(true);
+  });
+});
+
+describe('retrying a failed job', () => {
+  const failedJob = {
+    id: 'job-1', title: 'Conseil', created_at: 1, audio_path: process.execPath, duration_s: null,
+    provider: 'assemblyai' as const, model: 'universal', language: 'fr' as const, status: 'failed' as const,
+    error_msg: 'network', chunk_count: 1, cost_usd: null, provider_job_id: null as string | null,
+    speaker_hint: JSON.stringify({ mode: 'exact', count: 4 }),
+  };
+
+  async function retry(job: Partial<typeof failedJob>) {
+    const jobs = await import('../../src/main/db/jobs');
+    const { chunkAudio } = await import('../../src/main/chunker/index');
+    const { getProvider } = await import('../../src/main/providers/index');
+    const { getPreference } = await import('../../src/main/settings/store');
+    vi.mocked(jobs.getJob).mockReturnValue({ ...failedJob, ...job });
+    vi.mocked(getPreference).mockImplementation(((key: string) => ({
+      pricingRates: TEST_PRICING_RATES, defaultProvider: 'elevenlabs',
+    } as Record<string, unknown>)[key] ?? TEST_RECORDINGS_FOLDER) as never);
+    vi.mocked(chunkAudio).mockResolvedValue({ paths: [process.execPath], chunkDurationMs: Infinity });
+    const transcribeFile = vi.fn().mockResolvedValue([{ chunkIndex: 0, turns: [] }]);
+    vi.mocked(getProvider).mockReturnValue({ name: 'x', transcribeFile });
+    const { retryJob } = await import('../../src/main/transcription/runner');
+    return { jobs, getProvider, transcribeFile, run: () => retryJob('job-1') };
+  }
+
+  it('resumes a submitted job at the provider that holds it, in the same History row', async () => {
+    const { jobs, getProvider, transcribeFile, run } = await retry({ provider_job_id: 'tx' });
+    await run();
+    expect(jobs.createJob).not.toHaveBeenCalled();
+    expect(jobs.resetJobForRetry).toHaveBeenCalledWith('job-1', 'assemblyai');
+    expect(getProvider).toHaveBeenCalledWith('assemblyai');
+    expect(transcribeFile.mock.calls[0][1]).toMatchObject({ resumeId: 'tx', speakerCountHint: { mode: 'exact', count: 4 } });
+  });
+
+  it('uses the provider now chosen in Settings when nothing was submitted', async () => {
+    const { getProvider, transcribeFile, run } = await retry({});
+    await run();
+    expect(getProvider).toHaveBeenCalledWith('elevenlabs');
+    expect(transcribeFile.mock.calls[0][1].resumeId).toBeUndefined();
+  });
+
+  it('refuses when the audio is gone, leaving the row alone', async () => {
+    const { jobs, run } = await retry({ audio_path: 'C:/nowhere/lost.mp3' });
+    await expect(run()).rejects.toThrow('audio_missing');
+    expect(jobs.resetJobForRetry).not.toHaveBeenCalled();
+  });
+
+  it('refuses a job that is not failed', async () => {
+    const { run } = await retry({ status: 'done' as never });
+    await expect(run()).rejects.toThrow('Only a failed job');
+  });
+});
+
+describe('explaining failures', () => {
+  it.each([
+    ['fetch failed', 'network'],
+    ['AssemblyAI upload failed: HTTP 401', 'invalid_key'],
+    ['API key not configured for provider: openai. Go to Settings to add it.', 'missing_key'],
+    ['OpenAI transcription failed: HTTP 429 {"error":{}}', 'quota'],
+    ['AssemblyAI create transcript failed: HTTP 400 {"error":"Your current account balance is negative."}', 'quota'],
+    ['AssemblyAI poll failed: HTTP 502', 'provider_unavailable'],
+    ['AssemblyAI create transcript failed: HTTP 400 ', 'provider_rejected'],
+    ['The operation was aborted due to timeout', 'network'],
+    ['ffmpeg exited with code 1: Invalid data', 'audio_unreadable'],
+    ['Failed to spawn ffmpeg: spawn ffmpeg.exe ENOENT', 'unknown'],
+    ['ffmpeg exited with code 1: No space left on device', 'unknown'],
+    ["Error invoking remote method 'transcription:retry-job': Error: audio_missing", 'audio_missing'],
+    ["Error invoking remote method 'transcription:start-job': Error: Job a is already running", 'busy'],
+    // Text stored by 0.2.0 and earlier, still in existing databases.
+    ['Cancelled by user', 'cancelled'],
+    ['Transcription cancelled', 'cancelled'],
+    ['Interrupted by app close', 'interrupted'],
+    ['API quota exceeded — check your account', 'quota'],
+    ["Cet enregistrement a été interrompu avant d'avoir pu être transcrit.", 'recording_interrupted'],
+    ['something else', 'unknown'],
+  ])('%s -> %s', async (message, code) => {
+    const { classifyTranscriptionError } = await import('../../src/shared/ipc-types');
+    expect(classifyTranscriptionError(message)).toBe(code);
   });
 });
 

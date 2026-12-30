@@ -1,13 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import log from 'electron-log';
-import type { TranscriptionProvider, TranscriptionOptions, TranscriptChunkResult, SpeakerTurn, ProviderUsage } from './types';
+import type { TranscriptionProvider, TranscriptionOptions, TranscriptChunkResult, SpeakerTurn, ProviderUsage, ProviderStage } from './types';
 
-// Gemini 3.5 Transcribe — dedicated speech-to-text model.
+// Gemini Transcribe 1 — dedicated speech-to-text model.
 // Docs: https://ai.google.dev/gemini-api/docs/transcribe
 //
 // Endpoint:  POST /v1beta/interactions
-// Model:     gemini-3.5-transcribe
+// Model:     gemini-transcribe-1
 // Auth:      x-goog-api-key header
 //
 // Files are uploaded via the Files API first, then referenced by URI.
@@ -20,13 +20,13 @@ import type { TranscriptionProvider, TranscriptionOptions, TranscriptChunkResult
 // The full plain-text transcript is in interaction.output_text.
 //
 // Limitations:
-//   - Max 30 minutes when diarization is enabled
+//   - Max 15 minutes when diarization is enabled (see CHUNK_DURATION_S in chunker/index.ts)
 //   - Up to 8 speakers (3+ is experimental)
 //   - custom_vocabulary is incompatible with diarization
 
 const INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 const FILES_API_URL = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
-const MODEL = 'gemini-3.5-transcribe';
+const MODEL = 'gemini-transcribe-1';
 
 // Map our language codes to BCP-47 codes the API accepts.
 const LANGUAGE_CODE: Record<string, string> = {
@@ -42,10 +42,10 @@ export class GoogleProvider implements TranscriptionProvider {
   async transcribeFile(
     filePath: string,
     options: TranscriptionOptions,
-    onProgress: (status: string) => void,
+    onProgress: (stage: ProviderStage) => void,
     signal: AbortSignal
   ): Promise<TranscriptChunkResult[]> {
-    onProgress('Uploading audio...');
+    onProgress('uploading');
 
     // Always upload via Files API — the interactions endpoint requires a URI reference.
     const fileBuffer = fs.readFileSync(filePath);
@@ -60,7 +60,7 @@ export class GoogleProvider implements TranscriptionProvider {
     log.info(`Google: uploading ${filename} (${Math.round(fileBuffer.length / 1024 / 1024)} MB)`);
     const fileUri = await this.uploadFile(filePath, fileBuffer, audioMime, signal);
 
-    onProgress('Transcribing...');
+    onProgress('transcribing');
 
     // Build transcription_config.
     // diarization_mode + timestamp_granularities require verbatim mode.
@@ -182,7 +182,6 @@ export class GoogleProvider implements TranscriptionProvider {
       }
     }
 
-    onProgress('Complete');
     log.info(`Google: ${words.length} word annotations, ${filename}`);
 
     if (words.length === 0) {

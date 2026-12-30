@@ -1,3 +1,4 @@
+import { SUMMARY_FALLBACK_MODEL, SUMMARY_FALLBACK_RATES } from '../../shared/ipc-types';
 import type { PricingRates, ProviderName } from '../../shared/ipc-types';
 import type { ProviderUsage } from '../providers/types';
 
@@ -54,18 +55,26 @@ export function calculateTranscriptionCost(provider: ProviderName, usage: Provid
   }
 }
 
+/** OpenAI bills input it stores in its default 30-minute cache at this multiple of the input rate. */
+const CACHE_WRITE_MULTIPLIER = 1.25;
+
 /**
  * Computes the exact compte-rendu (summary) cost from OpenAI Responses API's
- * usage.input_tokens/output_tokens/input_tokens_details.cached_tokens.
+ * usage.input_tokens/output_tokens and input_tokens_details. Each input token is billed
+ * once: as cached, as a cache write, or as ordinary input.
  */
 export function calculateSummaryCost(
-  usage: { inputTokens: number; outputTokens: number; cachedTokens?: number }, rates: PricingRates
+  usage: { inputTokens: number; outputTokens: number; cachedTokens?: number; cacheWriteTokens?: number }, rates: PricingRates,
+  model?: string,
 ): number {
+  const summary = model === SUMMARY_FALLBACK_MODEL ? SUMMARY_FALLBACK_RATES : rates.openaiSummary;
   // Clamp defensively: cachedTokens is documented as a subset of inputTokens, but
   // a malformed/inconsistent provider response could report more cached than
   // total input tokens, which would otherwise drive the subtraction negative.
   const cached = Math.min(usage.cachedTokens ?? 0, usage.inputTokens);
-  return ((usage.inputTokens - cached) / 1e6) * rates.openaiSummary.inputPerMillionUsd
-       + (cached / 1e6) * rates.openaiSummary.cachedInputPerMillionUsd
-       + (usage.outputTokens / 1e6) * rates.openaiSummary.outputPerMillionUsd;
+  const written = Math.min(usage.cacheWriteTokens ?? 0, usage.inputTokens - cached);
+  return ((usage.inputTokens - cached - written) / 1e6) * summary.inputPerMillionUsd
+       + (written / 1e6) * summary.inputPerMillionUsd * CACHE_WRITE_MULTIPLIER
+       + (cached / 1e6) * summary.cachedInputPerMillionUsd
+       + (usage.outputTokens / 1e6) * summary.outputPerMillionUsd;
 }

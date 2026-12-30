@@ -29,9 +29,9 @@ The app supports four transcription providers. You need an API key for at least 
 1. Open the app and navigate to **Settings**.
 2. Enter your API key for one or more providers:
    - **AssemblyAI** — Sign up at [assemblyai.com](https://assemblyai.com). Strong French transcription with speaker diarization.
-   - **ElevenLabs Scribe v2** — Sign up at [elevenlabs.io](https://elevenlabs.io). Supports long recordings up to 10 hours.
-   - **OpenAI gpt-4o-transcribe-diarize** — Sign up at [platform.openai.com](https://platform.openai.com). Requires audio chunking for recordings over 25 minutes.
-   - **Google Gemini 3.5 Transcribe** (preview API) — Sign up at [aistudio.google.com](https://aistudio.google.com). 30-minute limit per chunk with diarization.
+   - **ElevenLabs Scribe v3** — Sign up at [elevenlabs.io](https://elevenlabs.io). Supports long recordings up to 10 hours.
+   - **OpenAI gpt-4o-transcribe-diarize** — Sign up at [platform.openai.com](https://platform.openai.com). Requires audio chunking for recordings over 25 minutes. OpenAI shuts this model down on 26 February 2027.
+   - **Google Gemini Transcribe 1** — Sign up at [aistudio.google.com](https://aistudio.google.com). 15-minute limit per chunk with diarization.
 3. Click **Test** to verify your API key works.
 4. API keys are stored encrypted using Windows Credential Manager (DPAPI).
 5. **Settings → Pricing** shows the default per-provider billing rate (editable) used to compute the exact cost of each transcription and, once generated, each summary — not an estimate. Once a job completes, its cost appears in the transcription progress dialog; **History** shows the two combined as a single total once both exist. No figure is shown when a provider's response doesn't include the billing data needed to compute one, rather than showing a misleading `$0` — though a summary that is billed but then rejected by the model, or fails local validation, is a known exception: that cost is not currently recorded anywhere.
@@ -55,7 +55,7 @@ While recording, an input level meter shows what is actually reaching the applic
 
 A recording keeps running when you open another menu. The sidebar shows the elapsed time on every view (click it to return to the recording), and warns there too if the microphone stops delivering sound. The transcription settings (provider, language, speaker count) are fixed when you click **Record**, so changing them in **Settings** mid-meeting does not affect the recording. The speaker count is checked when recording starts. If the recordings folder cannot be written, recording refuses to start and says why, and if writing fails during a recording the view reports it. The computer is kept from sleeping while a recording runs.
 
-If you close the window during a recording, the app asks whether to stop and save it or discard it (a discarded recording is not listed in History, but its audio file stays in the recordings folder). A recording that was cut off in any other way (a crash, a power cut) is added to **History** at the next launch as a failed job with its audio attached; use **Upload** to transcribe it.
+If you close the window during a recording, the app asks whether to stop and save it or discard it (a discarded recording is not listed in History, but its audio file stays in the recordings folder). A recording that was cut off in any other way (a crash, a power cut) is added to **History** at the next launch as an unfinished job with its audio attached; click **Try again** to transcribe it.
 
 ### Upload an existing recording
 
@@ -64,6 +64,10 @@ If you close the window during a recording, the app asks whether to stop and sav
 3. Select your transcription language (defaults to your saved preference) and an optional title.
 4. If AssemblyAI is your active provider, optionally set the number of speakers (exact count or a min/max range) to improve diarization accuracy.
 5. Click **Transcribe**.
+
+### If a transcription does not finish
+
+A short internet cut does not stop a transcription: the app says it is reconnecting and carries on. If a job is cancelled, interrupted or fails, its recording is kept and **History** explains what happened, with a **Try again** button. With AssemblyAI, a job that had already been sent is picked up where it was, without uploading or paying again.
 
 ### Assigning speaker names
 
@@ -90,7 +94,7 @@ Timestamps can be disabled in **Settings → Export**.
 5. Wait for generation, then click **Open document** to open the saved DOCX.
 6. Any time afterward — including after restarting the application — click **Régénérer le document** (**Regenerate document** in English) to rebuild and save the docx again from the stored data, with no new OpenAI request.
 
-Each generation sends the current saved, timestamped transcript to OpenAI in one paid request using `gpt-5.6-sol` with medium reasoning. The OpenAI API project must have access to this model; a key that works for transcription may lack summary-model access. The API key stays in the existing encrypted store and the request uses `store: false`. No additional hosting, database migration, or Word installation is needed to generate a DOCX. Opening it requires an application associated with `.docx` files. The generated content is always French, independently of the interface language.
+Each generation sends the current saved, timestamped transcript to OpenAI in one paid request using `gpt-6.2-sol` with medium reasoning. If the OpenAI API project has no access to that model, the request is refused without charge and `gpt-5.6-sol` is used instead, at its own price. The API key stays in the existing encrypted store and the request uses `store: false`. No additional hosting, database migration, or Word installation is needed to generate a DOCX. Opening it requires an application associated with `.docx` files. The generated content is always French, independently of the interface language.
 
 The document includes meeting information, thematic discussion, decisions with their stated status, actions, inline verification notes with useful audio timestamps, and recap tables derived from the same topics. Proposed and conditional actions remain labeled. Unknown owners and deadlines remain unspecified. A condition that gates an action is recorded separately from a deadline, so a conditional next step is never reported as though it had an agreed date; the action recap shows it as `Sous condition : …`.
 
@@ -102,7 +106,7 @@ The provider returns strict structured JSON, which is validated again locally. S
 
 Claims the transcript does not support are removed individually rather than discarding the whole summary: an unsupported decision or action is dropped, an unsupported owner, condition or deadline is left unspecified, an unverifiable vote result is removed and the decision falls back to an apparent agreement. Every removal is written to the application log. Only malformed output is rejected outright. These checks reduce unsupported output but do not prove that a model interpreted the source correctly. Check important facts and verification notes against the recording before official use. The validated summary and the transcript snapshot it was built from are saved locally (see below) so the document can be rebuilt later without a new request; there is no visible list of past summaries in the app, and only the latest generation per job is kept.
 
-V1 accepts up to 120,000 transcript characters, allows three minutes for the provider response, caps output at 24,000 tokens including reasoning, and makes no automatic retries. The character limit is derived from that token budget: the reference meeting is about 68,000 characters and produces roughly 7,800 output tokens, so 120,000 characters leaves around 10,000 tokens for reasoning. Raise the two together, and only after measuring a real run at the new length. Malformed, refused or incomplete output is rejected without saving a document. Errors appear in the Transcript view and say whether the request was charged. A new generation is a new paid request.
+A summary accepts up to 300,000 transcript characters (about five hours of meeting), allows twenty minutes for the response, caps output at 64,000 tokens including reasoning, and never repeats a billed request. The character limit is derived from that token budget: the reference meeting is about 68,000 characters and produces roughly 7,800 output tokens, so 300,000 characters leaves around 29,000 tokens for reasoning. This is calculated, not yet measured on a meeting of that length. Raise the two together. Malformed, refused or incomplete output is rejected without saving a document. Errors appear in the Transcript view and say whether the request was charged. A new generation is a new paid request.
 
 The document is written to a temporary file and then moved into place, so a failure part-way through cannot truncate a report already at that path. The validated summary and the transcript snapshot it was built from are saved to the local database immediately after generation, before the document is even rendered. If the write fails — most often because the file is open in Word — or you simply want another copy later, click **Régénérer le document** (**Regenerate document** in English) to rebuild and re-save the docx from that stored data without contacting the provider again. This works at any time, including after restarting the application; only the latest generation per job is kept, and regenerating replaces the previously saved data. Saved *file paths* (for the **Open document** button) are remembered only until the application closes — this is separate from the stored summary data itself, which persists across restarts.
 
@@ -110,7 +114,7 @@ The document is written to a temporary file and then moved into place, so a fail
 
 - **System audio capture (WASAPI loopback) is disabled** in this build. No prebuilt native addon (`naudiodon`) is available for the current Electron version. Microphone recording is fully functional.
 - **OpenAI and Google**: Long recordings are automatically split into chunks. Speakers are labeled `Chunk N – Speaker X` across chunks. Manual reconciliation is required to assign the same name to the same person across chunk boundaries.
-- **Google Gemini**: Maximum 30 minutes per chunk with diarization (8-speaker cap).
+- **Google Gemini**: Maximum 15 minutes per chunk with diarization (8-speaker cap).
 - **Background operation**: The app does not run in the background or system tray. It is a foreground application only.
 
 ## Development

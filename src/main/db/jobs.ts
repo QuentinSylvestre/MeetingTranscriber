@@ -1,15 +1,30 @@
 import { getDb } from './index';
-import type { Job, JobStatus } from '../../shared/ipc-types';
+import type { Job, JobStatus, NewJob, ProviderName } from '../../shared/ipc-types';
 
 // cost_usd is intentionally excluded here: a new job always starts with no
 // recorded spend (the column defaults to NULL) and is only ever moved via the
 // accumulating updateJobCost() below — never set at creation time.
-export function createJob(job: Omit<Job, 'cost_usd'>): void {
+export function createJob(job: NewJob): void {
   const db = getDb();
   db.prepare(`
-    INSERT INTO jobs (id, title, created_at, audio_path, duration_s, provider, model, language, status, error_msg, chunk_count)
-    VALUES (@id, @title, @created_at, @audio_path, @duration_s, @provider, @model, @language, @status, @error_msg, @chunk_count)
-  `).run(job);
+    INSERT INTO jobs (id, title, created_at, audio_path, duration_s, provider, model, language, status, error_msg, chunk_count, speaker_hint)
+    VALUES (@id, @title, @created_at, @audio_path, @duration_s, @provider, @model, @language, @status, @error_msg, @chunk_count, @speaker_hint)
+  `).run({ speaker_hint: null, ...job });
+}
+
+/** Remembers (or forgets, with null) the provider's own id for this job. */
+export function setProviderJobId(id: string, providerJobId: string | null): void {
+  getDb().prepare('UPDATE jobs SET provider_job_id = @providerJobId WHERE id = @id').run({ id, providerJobId });
+}
+
+/** Puts a failed job back to pending. Turn ids are derived from the job id, so leftovers would collide. */
+export function resetJobForRetry(id: string, provider: ProviderName): void {
+  const db = getDb();
+  db.transaction(() => {
+    db.prepare('DELETE FROM transcript_turns WHERE job_id = ?').run(id);
+    db.prepare("UPDATE jobs SET status = 'pending', error_msg = NULL, provider = @provider WHERE id = @id")
+      .run({ id, provider });
+  })();
 }
 
 export function updateJobStatus(

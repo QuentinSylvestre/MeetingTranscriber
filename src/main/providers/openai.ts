@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import log from 'electron-log';
-import type { TranscriptionProvider, TranscriptionOptions, TranscriptChunkResult, SpeakerTurn, ProviderUsage } from './types';
+import type { TranscriptionProvider, TranscriptionOptions, TranscriptChunkResult, SpeakerTurn, ProviderUsage, ProviderStage } from './types';
 
 const OPENAI_TRANSCRIBE_URL = 'https://api.openai.com/v1/audio/transcriptions';
 
@@ -21,7 +21,7 @@ export class OpenAIProvider implements TranscriptionProvider {
   async transcribeFile(
     filePath: string,
     options: TranscriptionOptions,
-    onProgress: (status: string) => void,
+    onProgress: (stage: ProviderStage) => void,
     signal: AbortSignal
   ): Promise<TranscriptChunkResult[]> {
     if (!options.diarize) {
@@ -42,7 +42,7 @@ export class OpenAIProvider implements TranscriptionProvider {
       '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.webm': 'audio/webm',
     };
 
-    onProgress('Transcribing (with diarization)...');
+    onProgress('transcribing');
 
     const formData = new FormData();
     formData.append('file', new Blob([fileBuffer], { type: mimeType[ext] ?? 'audio/mpeg' }), filename);
@@ -85,7 +85,6 @@ export class OpenAIProvider implements TranscriptionProvider {
       usage?: { type?: string; input_tokens?: number; output_tokens?: number; input_token_details?: { audio_tokens?: number } };
     };
 
-    onProgress('Complete');
     log.info(`OpenAI diarize: ${result.segments?.length ?? 0} segments, ${filename}`);
 
     const turns: SpeakerTurn[] = (result.segments ?? []).map((seg) => ({

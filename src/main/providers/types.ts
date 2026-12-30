@@ -1,9 +1,9 @@
-import type { SpeakerCountHint } from '../../shared/ipc-types';
+import type { SpeakerCountHint, TranscriptionStage } from '../../shared/ipc-types';
 
 export interface TranscriptionOptions {
   language: 'fr' | 'en' | 'auto';
   diarize: boolean;
-  /** Optional natural-language guidance passed to providers that support it (e.g. AssemblyAI U3.5 Pro). */
+  /** Optional natural-language guidance passed to providers that support it (e.g. AssemblyAI). */
   prompt?: string;
   /** Optional speaker-count hint, currently read only by assemblyai.ts. */
   speakerCountHint?: SpeakerCountHint;
@@ -16,7 +16,14 @@ export interface TranscriptionOptions {
    * this stays additive and doesn't ripple into every existing call site.
    */
   jobId?: string;
+  /** A job id this provider issued earlier: collect its result instead of submitting again. */
+  resumeId?: string;
+  /** Called with the provider's job id once submitted, and with null once it is of no more use. */
+  onRemoteJob?: (id: string | null) => void;
 }
+
+/** The stages an adapter can report; the runner owns the others. */
+export type ProviderStage = Extract<TranscriptionStage, 'uploading' | 'transcribing' | 'reconnecting'>;
 
 export interface SpeakerTurn {
   speakerLabel: string; // normalized: 'Speaker A', 'Speaker 0', etc.
@@ -53,7 +60,7 @@ export interface TranscriptionProvider {
   transcribeFile(
     filePath: string,
     options: TranscriptionOptions,
-    onProgress: (status: string) => void,
+    onProgress: (stage: ProviderStage) => void,
     signal: AbortSignal
   ): Promise<TranscriptChunkResult[]>;
 }

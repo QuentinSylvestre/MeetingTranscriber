@@ -6,6 +6,9 @@ import { registerAppScheme, registerAppProtocol } from './ipc/protocol';
 import { closeDb } from './db/index';
 import { registerLifecycleHandlers, registerWindowCloseGuard } from './app-lifecycle';
 import { initAutoUpdater } from './updater';
+import { liftFetchTimeouts } from './network';
+
+liftFetchTimeouts();
 
 // Logger declared at module scope but initialized after app is ready (F9)
 let log: ReturnType<typeof initLogger>;

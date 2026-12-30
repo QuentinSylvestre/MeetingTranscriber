@@ -4,11 +4,14 @@ import log from 'electron-log';
 import { BrowserWindow } from 'electron';
 import { getProvider } from '../providers/index';
 import { chunkAudio } from '../chunker/index';
-import { createJob, updateJobStatus, updateJobCost } from '../db/jobs';
+import { createJob, getJob, resetJobForRetry, setProviderJobId, updateJobStatus, updateJobCost } from '../db/jobs';
 import { saveTranscript } from '../db/transcript';
 import { getPreference } from '../settings/store';
 import { calculateTranscriptionCost } from '../pricing/calculate';
-import type { ProviderName, TranscriptTurn, SpeakerCountHint } from '../../shared/ipc-types';
+import { classifyTranscriptionError } from '../../shared/ipc-types';
+import type {
+  ProviderName, TranscriptTurn, SpeakerCountHint, TranscriptionProgress, TranscriptionErrorCode,
+} from '../../shared/ipc-types';
 
 /** One active job at a time. */
 let _activeJobId: string | null = null;
@@ -47,6 +50,35 @@ export interface StartJobOptions {
   language: 'fr' | 'en' | 'auto';
   durationS?: number;
   speakerCountHint?: SpeakerCountHint;
+  /** The provider's id from an earlier attempt, to collect instead of submitting again. */
+  resumeId?: string;
+  /** The History row already exists and is reused. */
+  isRetry?: boolean;
+}
+
+/**
+ * Runs a failed job again in its own History row. A job already submitted goes back to the
+ * provider that holds it; otherwise the current default provider is used, so switching
+ * provider in Settings is a way out of a failure.
+ */
+export async function retryJob(jobId: string): Promise<void> {
+  const job = getJob(jobId);
+  if (!job || job.status !== 'failed') throw new Error('Only a failed job can be retried');
+  if (!fs.existsSync(job.audio_path)) throw new Error('audio_missing');
+  let speakerCountHint: SpeakerCountHint | undefined;
+  try { speakerCountHint = job.speaker_hint ? JSON.parse(job.speaker_hint) as SpeakerCountHint : undefined; }
+  catch { /* unreadable: let the provider count */ }
+  await startJob({
+    jobId,
+    title: job.title,
+    audioPath: job.audio_path,
+    provider: job.provider_job_id ? job.provider : getPreference('defaultProvider'),
+    model: job.model,
+    language: job.language,
+    speakerCountHint,
+    resumeId: job.provider_job_id ?? undefined,
+    isRetry: true,
+  });
 }
 
 export async function startJob(opts: StartJobOptions): Promise<void> {
@@ -65,42 +97,60 @@ export async function startJob(opts: StartJobOptions): Promise<void> {
   _abortController = new AbortController();
   const { signal } = _abortController;
 
+  // Deadline and cancel share one abort signal; only this tells them apart afterwards.
+  let timedOut = false;
+
   // Global timeout: 90 minutes, or longer for a long recording (see computeJobTimeoutMs).
   let fileBytes = 0;
   try { fileBytes = fs.statSync(audioPath).size; } catch { /* unreadable: the chunker will report it */ }
   const timeoutMs = computeJobTimeoutMs(fileBytes);
   const jobTimeout = setTimeout(() => {
     log.warn(`Job ${jobId} exceeded ${Math.round(timeoutMs / 60000)}-minute timeout, aborting`);
+    timedOut = true;
     _abortController?.abort();
   }, timeoutMs);
 
-  // Create DB job record
-  createJob({
-    id: jobId,
-    title: title || `Recording ${new Date().toLocaleString()}`,
-    created_at: Date.now(),
-    audio_path: audioPath,
-    duration_s: durationS ?? null,
-    provider,
-    model,
-    language,
-    status: 'pending',
-    error_msg: null,
-    chunk_count: 1,
-  });
-
-  const sendProgress = (status: string, costUsd?: number) => {
+  const sendProgress = (progress: Omit<TranscriptionProgress, 'jobId'>) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win && !win.isDestroyed()) {
-      win.webContents.send('transcription:progress', { jobId, status, costUsd });
+      win.webContents.send('transcription:progress', { jobId, ...progress });
     }
+  };
+
+  const finishEarly = (code: TranscriptionErrorCode) => {
+    // Sent even if the row cannot be written: the window must not wait forever.
+    try { updateJobStatus(jobId, 'failed', code); }
+    catch (dbError) { log.error(`Job ${jobId}: could not record the failure: ${dbError}`); }
+    if (code === 'timeout' && opts.resumeId) {
+      // Waited out twice: it is stuck at the provider. Let the next retry start afresh.
+      try { setProviderJobId(jobId, null); } catch { /* the next retry just waits again */ }
+    }
+    sendProgress(code === 'cancelled' ? { stage: 'cancelled' } : { stage: 'failed', errorCode: code });
   };
 
   const tempChunkPaths: string[] = [];
 
   try {
+    if (opts.isRetry) {
+      resetJobForRetry(jobId, provider);
+    } else {
+      createJob({
+        id: jobId,
+        title: title || `Recording ${new Date().toLocaleString()}`,
+        created_at: Date.now(),
+        audio_path: audioPath,
+        duration_s: durationS ?? null,
+        provider,
+        model,
+        language,
+        status: 'pending',
+        error_msg: null,
+        chunk_count: 1,
+        speaker_hint: speakerCountHint ? JSON.stringify(speakerCountHint) : null,
+      });
+    }
     updateJobStatus(jobId, 'uploading');
-    sendProgress('Preparing audio...');
+    sendProgress({ stage: 'preparing' });
 
     // Chunk the audio for providers that require it.
     // Chunks go under recordingsFolder/.chunks/<jobId>/ to pass path confinement check.
@@ -123,8 +173,8 @@ export async function startJob(opts: StartJobOptions): Promise<void> {
     const allTurns: TranscriptTurn[] = [];
     const chunkDurationMs = chunkResult.chunkDurationMs;
     // Starts undefined (not 0): a progress payload sent before any chunk carries usage
-    // must omit costUsd entirely, never send a computed $0 — see JobProgressView's
-    // "no cost shown, not $0" rule.
+    // must omit costUsd entirely, never send a computed $0 — see costUsd in
+    // renderer/hooks/useTranscriptionJob.ts.
     let runningCostUsd: number | undefined;
 
     // Multi-chunk jobs (openai, google) need chunk-prefixed speaker labels so
@@ -136,12 +186,20 @@ export async function startJob(opts: StartJobOptions): Promise<void> {
     for (let i = 0; i < chunkResult.paths.length; i++) {
       if (signal.aborted) break;
       const chunkPath = chunkResult.paths[i];
-      sendProgress(`Transcribing chunk ${i + 1} of ${chunkResult.paths.length}...`);
+      const position = { part: i + 1, parts: chunkResult.paths.length };
 
       const chunkResults = await providerAdapter.transcribeFile(
         chunkPath,
-        { language, diarize: true, speakerCountHint, jobId },
-        (s) => sendProgress(`Chunk ${i + 1}: ${s}`),
+        {
+          language, diarize: true, speakerCountHint, jobId,
+          resumeId: opts.resumeId,
+          onRemoteJob: (remoteId) => {
+            // Losing the id only costs the ability to resume; it must not cost the job.
+            try { setProviderJobId(jobId, remoteId); }
+            catch (idError) { log.warn(`Job ${jobId}: could not store the provider job id: ${idError}`); }
+          },
+        },
+        (stage) => sendProgress({ stage, ...position }),
         signal
       );
 
@@ -210,40 +268,26 @@ export async function startJob(opts: StartJobOptions): Promise<void> {
             log.warn(`Job ${jobId}: chunk ${i} cost bookkeeping failed, continuing without it: ${costError}`);
           }
         }
-        // Renamed from the bare status string 'transcribing' (Phase 7 review, Fix
-        // 7a): that literal fed the same array JobProgressView renders as a visible
-        // scrolling log, appearing as a stray, non-descriptive lowercase line. True
-        // suppression would require JobProgressView.tsx to stop pushing every
-        // received status onto its log (out of this fix's file scope) — this at
-        // least makes the line meaningful when it does appear.
-        sendProgress(`Chunk ${i + 1} of ${chunkResult.paths.length} complete`, runningCostUsd);
+        sendProgress({ stage: 'transcribing', ...position, costUsd: runningCostUsd });
       }
     }
 
     if (signal.aborted) {
-      updateJobStatus(jobId, 'failed', 'Cancelled by user');
-      sendProgress('Cancelled');
+      finishEarly(timedOut ? 'timeout' : 'cancelled');
       return;
     }
 
     // Save transcript and update status
     saveTranscript(allTurns);
     updateJobStatus(jobId, 'done', null, durationS);
-    sendProgress('Done');
+    sendProgress({ stage: 'done' });
     log.info(`Job ${jobId} completed: ${allTurns.length} turns`);
 
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
     log.error(`Job ${jobId} failed:`, errMsg);
-    // Translate technical error messages into actionable user-facing messages
-    let userMessage = errMsg;
-    if (errMsg.includes('HTTP 429') || errMsg.includes('429')) {
-      userMessage = 'API quota exceeded — check your account';
-    } else if (errMsg.includes('not configured')) {
-      userMessage = `API key not configured for ${provider} — go to Settings`;
-    }
-    updateJobStatus(jobId, 'failed', userMessage);
-    sendProgress(`Error: ${userMessage}`);
+    // An aborted request rejects with whatever fetch makes of it, so the signal decides.
+    finishEarly(signal.aborted ? (timedOut ? 'timeout' : 'cancelled') : classifyTranscriptionError(errMsg));
     throw err;
   } finally {
     // Cleanup temp chunk files

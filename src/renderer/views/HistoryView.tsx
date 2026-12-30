@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import { useHistory } from '../hooks/useHistory';
 import { useI18n } from '../hooks/useI18n';
+import { jobStatusKey, transcriptionErrorKey } from '../i18n';
+import { classifyTranscriptionError } from '../../shared/ipc-types';
 import type { Job } from '../../shared/ipc-types';
 
 interface HistoryViewProps {
   onOpenJob: (job: Job) => void;
+  onRetryJob: (job: Job) => void;
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -55,7 +58,7 @@ export function formatCost(usd: number): string {
   return `$${trimmed === '0' && usd > 0 ? usd.toFixed(4) : trimmed}`;
 }
 
-export default function HistoryView({ onOpenJob }: HistoryViewProps): React.ReactElement {
+export default function HistoryView({ onOpenJob, onRetryJob }: HistoryViewProps): React.ReactElement {
   const { t } = useI18n();
   const { jobs, loading, error, deleteJob, renameJob } = useHistory();
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -171,12 +174,12 @@ export default function HistoryView({ onOpenJob }: HistoryViewProps): React.Reac
                 <span>{formatCost(job.cost_usd)}</span>
               </>}
               <span className={`badge ${STATUS_BADGE[job.status] ?? 'badge-neutral'}`} style={{ marginLeft: 4 }}>
-                {job.status}
+                {t(jobStatusKey(job))}
               </span>
             </div>
             {job.status === 'failed' && job.error_msg && (
-              <div style={{ fontSize: 11, color: 'var(--error)', marginTop: 4 }}>
-                {job.error_msg}
+              <div style={{ fontSize: 13, color: 'var(--subtext0)', marginTop: 4 }}>
+                {t(transcriptionErrorKey(classifyTranscriptionError(job.error_msg)))}
               </div>
             )}
           </div>
@@ -186,6 +189,11 @@ export default function HistoryView({ onOpenJob }: HistoryViewProps): React.Reac
             {job.status === 'done' && (
               <button className="btn btn-ghost btn-sm" onClick={() => onOpenJob(job)}>
                 {t('history_btn_open')}
+              </button>
+            )}
+            {job.status === 'failed' && (
+              <button className="btn btn-primary btn-sm" onClick={() => onRetryJob(job)}>
+                {t('job_btn_retry')}
               </button>
             )}
             {confirmDelete === job.id ? (

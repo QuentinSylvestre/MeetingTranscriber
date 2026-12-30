@@ -9,9 +9,10 @@ import { formatDuration } from '../hooks/recorderSession';
 import type { I18nKey } from '../i18n';
 import { PROVIDER_NAMES, PROVIDER_LABELS, SECRET_KEY_NAMES } from '../../shared/ipc-types';
 import type { ProviderName } from '../../shared/ipc-types';
+import type { StartRequest } from '../hooks/useTranscriptionJob';
 
 interface RecordViewProps {
-  onJobStarted?: (jobId: string, audioPath: string) => void;
+  onStart?: (request: StartRequest) => void;
 }
 
 /** Explicit map rather than a built key, so a missing translation fails the build. */
@@ -32,7 +33,7 @@ function describeRecorderError(err: RecorderError, t: (key: I18nKey) => string):
   return t(RECORDER_ERROR_KEY[err.code]).replace('{{detail}}', err.detail ?? '');
 }
 
-export default function RecordView({ onJobStarted }: RecordViewProps): React.ReactElement {
+export default function RecordView({ onStart }: RecordViewProps): React.ReactElement {
   const { t } = useI18n();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   // Distinguishes "no microphones" from "not enumerated yet" — both are an empty list.
@@ -120,20 +121,7 @@ export default function RecordView({ onJobStarted }: RecordViewProps): React.Rea
     const { jobId, audioPath, config } = result;
     if (result.error || !jobId || !audioPath || !config) return;
 
-    // Navigate to progress view BEFORE starting the job so JobProgressView is
-    // mounted and its transcription:progress listener is registered before the
-    // runner fires any events (mirrors UploadView.tsx's handleTranscribe).
-    // transcription:start-job's IPC handler doesn't resolve until the whole job
-    // finishes, so awaiting it here before navigating — as this used to — showed
-    // the progress view only once the job was already done, missing every push
-    // event including 'Done' and leaving it stuck on its initial placeholder line.
-    onJobStarted?.(jobId, audioPath);
-    // Wait for React to flush the navigation re-render and JobProgressView to mount
-    // its transcription:progress listener before the runner starts firing events.
-    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-
-    // Fire and forget — errors are surfaced via transcription:progress 'Error:' event.
-    void window.electronAPI.invoke('transcription:start-job', {
+    onStart?.({
       jobId,
       title: t('record_default_title').replace('{{date}}', new Date().toLocaleString()),
       audioPath,
@@ -141,8 +129,6 @@ export default function RecordView({ onJobStarted }: RecordViewProps): React.Rea
       model: 'universal',
       language: config.language,
       speakerCountHint: config.speakerCountHint,
-    }).catch((err) => {
-      console.error('Failed to start transcription job:', err);
     });
   };
 

@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   status: 'idle' as string,
   audioPath: null as string | null,
   activeJob: null as string | null,
+  summaryBusy: false,
   dialogResponse: 0,
   stopFails: false,
   lang: 'en',
@@ -41,6 +42,7 @@ vi.mock('../../src/main/transcription/runner', () => ({
   getActiveJobId: () => h.activeJob,
   cancelJob: vi.fn(() => { h.activeJob = null; }),
 }));
+vi.mock('../../src/main/ipc/summary', () => ({ isSummaryBusy: () => h.summaryBusy }));
 vi.mock('../../src/main/db/jobs', () => ({ updateJobStatus: vi.fn(), listJobs: () => [] }));
 
 import { dialog } from 'electron';
@@ -54,7 +56,7 @@ const SAVE = 0, DISCARD = 1, CANCEL = 2;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.status = 'idle'; h.audioPath = null; h.activeJob = null; h.dialogResponse = SAVE; h.stopFails = false;
+  h.status = 'idle'; h.audioPath = null; h.activeJob = null; h.summaryBusy = false; h.dialogResponse = SAVE; h.stopFails = false;
   h.lang = 'en'; h.startOutcome = 'recording';
 });
 
@@ -145,6 +147,14 @@ describe('dialog wording follows the app language', () => {
 });
 
 describe('confirmCloseWithActiveWork: transcription and idle', () => {
+  it('warns before a paid summary is lost, and stays open if the user prefers to wait', async () => {
+    h.summaryBusy = true; h.lang = 'fr'; h.dialogResponse = 1;
+    expect(await confirmCloseWithActiveWork(liveWindow())).toBe(false);
+    expect(vi.mocked(dialog.showMessageBox).mock.calls[0][1]).toMatchObject({ message: 'Compte rendu en cours de rédaction', defaultId: 1 });
+    h.dialogResponse = 0;
+    expect(await confirmCloseWithActiveWork(liveWindow())).toBe(true);
+  });
+
   it('lets an idle app close without a question', async () => {
     expect(await confirmCloseWithActiveWork(liveWindow())).toBe(true);
     expect(dialog.showMessageBox).not.toHaveBeenCalled();

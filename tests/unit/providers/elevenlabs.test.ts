@@ -52,6 +52,16 @@ describe('ElevenLabsProvider', () => {
     expect(results[0].turns[1].text).toBe('Hi there'); // consecutive words grouped
   });
 
+  it('labels the string speaker ids the API really returns', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ words: [
+      { type: 'word', speaker_id: 'speaker_0', text: 'Bonjour', start: 0, end: 1 },
+      { type: 'word', speaker_id: 'speaker_1', text: 'Merci', start: 1, end: 2 },
+    ] }) });
+    const [result] = await provider.transcribeFile('/fake/audio.mp3', { language: 'fr', diarize: true }, () => {}, new AbortController().signal);
+    expect(result.turns.map(turn => turn.speakerLabel)).toEqual(['Speaker 0', 'Speaker 1']);
+    expect((mockFetch.mock.calls[0][1].body as FormData).get('model_id')).toBe('scribe_v3');
+  });
+
   it('handles missing speaker_id by defaulting to Speaker 0', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,

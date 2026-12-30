@@ -187,6 +187,7 @@ async function beginRecording(jobId: string, audioPath: string): Promise<void> {
   if (!resolvedAudioPath.startsWith(resolvedRecordingsFolder + path.sep)) {
     throw new Error(`audioPath must be inside the recordings folder: ${recordingsFolder}`);
   }
+  recordedPaths.add(path.resolve(audioPath));
 
   // The folder must exist and be writable. This used to share a catch-all with the
   // disk-space probe below, so an unreachable folder was logged and recording carried on
@@ -411,6 +412,12 @@ export function getStatus(): RecorderStatus {
 }
 
 /** Returns the audio file path for the current or most-recent recording session. */
+/** Files recorded since launch, each checked against the recordings folder of its time. */
+const recordedPaths = new Set<string>();
+export function wasRecordedThisSession(audioPath: string): boolean {
+  return recordedPaths.has(path.resolve(audioPath));
+}
+
 export function getAudioPath(): string | null {
   return state.audioPath;
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { generateSummary, MAX_TRANSCRIPT_CHARACTERS, SUMMARY_MODEL } from '../../src/main/summary/generate';
+import { SUMMARY_FALLBACK_MODEL } from '../../src/shared/ipc-types';
 import { summaryTranscript, summaryFilename } from '../../src/main/summary/transcript';
 
 const transcript = '[00:00:01] Alice: Les travaux sont terminés.';
@@ -9,7 +10,17 @@ const summary = { meetingInfo: { date: null, dateEvidence: null, startTime: null
   topics: [{ title: 'Travaux', category: 'follow_up', renderHint: 'standard', previousMinutes: null,
     context: 'Les travaux sont terminés.', discussion: [], objections: [], alternatives: [], conclusion: null,
     decision: null, actions: [], openPoints: [], verificationNotes: [] }] };
-const response = (value: unknown) => ({ ok: true, json: async () => value });
+/** The provider's event stream, cut into small pieces so events straddle reads. */
+const stream = (text: string) => new Response(new ReadableStream({
+  start(controller) {
+    const bytes = new TextEncoder().encode(text);
+    for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+    controller.close();
+  },
+}));
+const event = (value: { type: string }) => `event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`;
+const response = (value: { status?: string }) => stream(
+  event({ type: 'response.created' }) + event({ type: `response.${value.status}`, response: value } as { type: string }));
 const completed = (text = JSON.stringify(summary)) => ({ status: 'completed',
   output: [{ type: 'message', content: [{ type: 'output_text', text }] }] });
 afterEach(() => vi.unstubAllGlobals());
@@ -27,7 +38,8 @@ describe('single-pass summary provider', () => {
     expect(body.store).toBe(false);
     expect(body.reasoning).toEqual({ effort: 'medium' });
     expect(body.temperature).toBeUndefined();
-    expect(body.max_output_tokens).toBe(24_000);
+    expect(body.stream).toBe(true);
+    expect(body.max_output_tokens).toBe(64_000);
     expect(body.tools).toBeUndefined();
     expect(body.text.format).toMatchObject({ type: 'json_schema', strict: true });
     expect(JSON.parse(body.input).transcript).toBe(transcript);
@@ -38,11 +50,40 @@ describe('single-pass summary provider', () => {
     [completed('{"topics":[]}'), 'invalid_summary'],
     [{ status: 'incomplete', output: [] }, 'incomplete'],
     // A server-side failure is not truncation: retrying it unchanged just bills again.
-    [{ status: 'failed', output: [] }, 'provider_error'],
+    [{ status: 'failed', output: [] }, 'interrupted'],
     [{ status: 'completed', output: [{ type: 'message', content: [{ type: 'refusal' }] }] }, 'refused'],
   ])('rejects invalid, incomplete and refused responses', async (payload, error) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(payload)));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(payload as { status: string })));
     await expect(generateSummary(transcript, 'test-placeholder')).rejects.toThrow(error as string);
+  });
+  const refused = (status: number, code: string) => ({ ok: false, status, json: async () => ({ error: { code } }) });
+  it('uses the previous model when the key has no access to the current one, and reports which was billed', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(refused(403, 'model_not_found'))
+      .mockResolvedValueOnce(response({ ...completed(), usage: { input_tokens: 1 } } as never));
+    vi.stubGlobal('fetch', fetch);
+    const onUsage = vi.fn();
+    expect(await generateSummary(transcript, 'test-placeholder', undefined, { onUsage })).toEqual(summary);
+    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).model)).toEqual([SUMMARY_MODEL, SUMMARY_FALLBACK_MODEL]);
+    expect(onUsage).toHaveBeenCalledWith({ input_tokens: 1 }, SUMMARY_FALLBACK_MODEL);
+  });
+  it('does not switch model for any other refusal', async () => {
+    const fetch = vi.fn().mockResolvedValue(refused(429, 'insufficient_quota'));
+    vi.stubGlobal('fetch', fetch);
+    await expect(generateSummary(transcript, 'test-placeholder')).rejects.toThrow(/^provider_error$/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('never takes a stream that stops early, or reports an error, for a summary', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stream(event({ type: 'response.created' }))));
+    await expect(generateSummary(transcript, 'test-placeholder')).rejects.toThrow(/^interrupted$/);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stream(event({ type: 'error' }))));
+    await expect(generateSummary(transcript, 'test-placeholder')).rejects.toThrow(/^interrupted$/);
+  });
+  it('says a connection lost after acceptance may have been charged, unlike one never made', async () => {
+    const dropped = new Response(new ReadableStream({ pull(controller) { controller.error(new TypeError('terminated')); } }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(dropped));
+    await expect(generateSummary(transcript, 'test-placeholder')).rejects.toThrow(/^interrupted$/);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+    await expect(generateSummary(transcript, 'test-placeholder')).rejects.toThrow(/^provider_error$/);
   });
   it('does not expose provider error bodies or retry billable failures', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: false, text: () => 'PRIVATE TRANSCRIPT' });

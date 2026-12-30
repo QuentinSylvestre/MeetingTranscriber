@@ -1,4 +1,4 @@
-import type { TranscriptionProvider, TranscriptionOptions, TranscriptChunkResult, SpeakerTurn, ProviderUsage } from './types';
+import type { TranscriptionProvider, TranscriptionOptions, TranscriptChunkResult, SpeakerTurn, ProviderUsage, ProviderStage } from './types';
 import * as fs from 'fs';
 import * as path from 'path';
 import log from 'electron-log';
@@ -11,10 +11,10 @@ export class ElevenLabsProvider implements TranscriptionProvider {
   async transcribeFile(
     filePath: string,
     options: TranscriptionOptions,
-    onProgress: (status: string) => void,
+    onProgress: (stage: ProviderStage) => void,
     signal: AbortSignal
   ): Promise<TranscriptChunkResult[]> {
-    onProgress('Uploading and transcribing...');
+    onProgress('transcribing');
 
     const fileBuffer = fs.readFileSync(filePath);
     const filename = path.basename(filePath);
@@ -26,7 +26,7 @@ export class ElevenLabsProvider implements TranscriptionProvider {
     };
     const formData = new FormData();
     formData.append('file', new Blob([fileBuffer], { type: mimeType[ext] ?? 'audio/mpeg' }), filename);
-    formData.append('model_id', 'scribe_v2');
+    formData.append('model_id', 'scribe_v3');
     if (options.diarize) formData.append('diarize', 'true');
     if (options.language !== 'auto') formData.append('language_code', options.language);
 
@@ -45,7 +45,7 @@ export class ElevenLabsProvider implements TranscriptionProvider {
     const result = (await resp.json()) as {
       words?: Array<{
         type: string;
-        speaker_id?: number;
+        speaker_id?: string | number;
         text: string;
         start?: number;
         end?: number;
@@ -53,7 +53,6 @@ export class ElevenLabsProvider implements TranscriptionProvider {
       audio_duration_secs?: number;
     };
 
-    onProgress('Complete');
     log.info(`ElevenLabs transcription complete: ${result.words?.length ?? 0} words`);
 
     // Group consecutive words by speaker into turns
@@ -65,7 +64,8 @@ export class ElevenLabsProvider implements TranscriptionProvider {
 
     for (const word of result.words ?? []) {
       if (word.type === 'spacing') continue;
-      const speakerLabel = word.speaker_id !== undefined ? `Speaker ${word.speaker_id}` : 'Speaker 0';
+      // The API returns "speaker_0"; keep only the number.
+      const speakerLabel = `Speaker ${String(word.speaker_id ?? 0).replace(/^speaker_/, '')}`;
       const startMs = Math.round((word.start ?? 0) * 1000);
       const endMs = Math.round((word.end ?? 0) * 1000);
 

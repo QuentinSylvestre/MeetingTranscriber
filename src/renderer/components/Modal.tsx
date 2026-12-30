@@ -3,8 +3,8 @@ import React, { useEffect, useRef } from 'react';
 interface Props {
   title: string;
   children?: React.ReactNode;
-  onCancel?: () => void;
-  cancelLabel?: string;
+  /** What Escape does. Buttons are the caller's own children. Without it, Escape does nothing. */
+  onDismiss?: () => void;
   /** Whether to show the spinning indicator. Defaults to true so existing callers
    *  (and any future one that never passes this prop) keep today's always-spinning look. */
   spinner?: boolean;
@@ -15,8 +15,7 @@ const MODAL_TITLE_ID = 'modal-title-heading';
 export default function Modal({
   title,
   children,
-  onCancel,
-  cancelLabel = 'Cancel',
+  onDismiss,
   spinner = true,
 }: Props): React.ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -48,30 +47,21 @@ export default function Modal({
   const handleDialogCancel = (e: React.SyntheticEvent<HTMLDialogElement>) => {
     // Escape fires the dialog's native 'cancel' event, which would otherwise close
     // the dialog outside React's control (leaving it invisible but still mounted).
-    // Suppress that default, and act on Escape only when a cancel action is
-    // available — mirroring the visible Cancel button, the modal's only other
-    // dismiss path. When no onCancel is passed this is a no-op, keeping the dialog up
-    // for a single Escape press; browsers only honor preventDefault() on 'cancel' once
+    // Suppress that default and let the caller decide; browsers only honor preventDefault() on 'cancel' once
     // per unconsumed user-activation, so a second Escape with no intervening
     // interaction can close the dialog natively despite this handler — handled by
     // handleDialogClose below, which reopens the dialog when that happens.
     e.preventDefault();
-    onCancel?.();
+    onDismiss?.();
   };
 
   const handleDialogClose = () => {
     // Fires for every way the native element can close: this component's own
-    // unmount cleanup above, an onCancel-driven close (handleDialogCancel calling
-    // onCancel(), which the caller typically responds to by unmounting this modal —
-    // that still lands here as the unmount case above), or — the case this exists
-    // for — the browser force-closing the dialog on a second Escape press with no
+    // unmount cleanup above, or — the case this exists for — the browser force-closing the dialog on a second Escape press with no
     // intervening interaction, which handleDialogCancel's preventDefault() cannot
-    // stop (see its comment above). When there is no onCancel at all (SC-6's "no
-    // cancel button" configuration), the dialog must never be dismissible via
-    // Escape, so reopen it immediately unless this is our own intentional unmount
-    // close.
+    // stop (see its comment above). While this component is mounted the dialog belongs
+    // on screen, so reopen it: otherwise it would be gone with the work still running.
     if (closedByUnmountRef.current) return;
-    if (onCancel) return; // a real dismiss path exists; let this close stand.
     if (!dialogRef.current?.open) dialogRef.current?.showModal();
   };
 
@@ -87,11 +77,6 @@ export default function Modal({
         {spinner && <div className="modal-spinner" aria-hidden="true" />}
         <div className="modal-title" id={MODAL_TITLE_ID}>{title}</div>
         {children}
-        {onCancel && (
-          <button className="btn btn-ghost" onClick={onCancel}>
-            {cancelLabel}
-          </button>
-        )}
       </div>
     </dialog>
   );

@@ -1,19 +1,20 @@
 import log from 'electron-log';
-import { SUMMARY_MODEL, type SummaryErrorCode } from '../../shared/ipc-types';
+import { SUMMARY_FALLBACK_MODEL, SUMMARY_MODEL, type SummaryErrorCode } from '../../shared/ipc-types';
 import { MUNICIPAL_SUMMARY_PROMPT, summaryInput } from './prompt';
 import { summaryJsonSchema, validateSummary, SummaryValidationError, type MeetingSummary } from './schema';
 
 export { SUMMARY_MODEL };
 /**
- * Sized so the output budget below can actually serve it. The golden meeting is
- * ~68k characters and yields ~23k characters of JSON, about 7.8k output tokens —
- * roughly 115 output tokens per 1k transcript characters. At 120k characters that
- * is ~13.8k tokens, leaving ~10k of the 24k budget for reasoning. The previous
- * 250k limit needed ~28.7k output tokens on its own and could not be met, so a long
- * meeting always burned a paid request and returned `incomplete`. Raise both numbers
- * together, and only after measuring a real run at the new length.
+ * The two limits below go together. The golden meeting is ~68k characters and yields
+ * about 7.8k output tokens: roughly 115 output tokens per 1k transcript characters. At
+ * 300k characters (about five hours of meeting) that is ~34.5k tokens, leaving ~29k for
+ * reasoning. A limit is not a cost: only tokens actually produced are billed. This is
+ * worked out from that ratio, not measured on a real meeting of that length.
  */
-export const MAX_TRANSCRIPT_CHARACTERS = 120_000;
+export const MAX_TRANSCRIPT_CHARACTERS = 300_000;
+const MAX_OUTPUT_TOKENS = 64_000;
+/** Named in summary_error_timeout (renderer/i18n.ts) and the README. */
+const TIMEOUT_MS = 20 * 60_000;
 
 export class SummaryError extends Error {
   constructor(readonly code: SummaryErrorCode) { super(code); }
@@ -34,23 +35,73 @@ export interface SummaryOptions {
   /** Receives each unsupported claim removed during validation. */
   onDegrade?: (reason: string) => void;
   /** Receives the provider's token accounting, when it reports any. */
-  onUsage?: (usage: unknown) => void;
+  onUsage?: (usage: unknown, model: string) => void;
 }
 
-/** One request, no tools, no automatic retry and no persisted provider response. */
+interface ResponsePayload {
+  status?: string;
+  incomplete_details?: { reason?: string };
+  error?: { code?: string } | null;
+  usage?: unknown;
+  output?: Array<{ type: string; content?: Array<{ type: string; text?: string }> }>;
+}
+
+/**
+ * Reads the event stream up to its closing event, which carries the whole response. The
+ * request is streamed for that alone: without it nothing arrives until the summary is
+ * finished, and a connection that stays silent for minutes is liable to be cut on the way.
+ */
+async function readFinalResponse(body: ReadableStream<Uint8Array>): Promise<ResponsePayload> {
+  const decoder = new TextDecoder();
+  const reader = body.getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data.startsWith('{')) continue;
+      const event = JSON.parse(data) as { type?: string; code?: string; response?: ResponsePayload };
+      if (event.type === 'error') {
+        log.error(`Summary: provider reported an error while streaming${event.code ? ` (${event.code})` : ''}`);
+        throw new SummaryError('interrupted');
+      }
+      if (['response.completed', 'response.incomplete', 'response.failed'].includes(event.type ?? '') && event.response) {
+        await reader.cancel().catch(() => {});
+        return event.response;
+      }
+    }
+    if (done) {
+      log.error('Summary: the stream ended before the response was finished');
+      throw new SummaryError('interrupted');
+    }
+  }
+}
+
+/**
+ * One billed request, no tools and no persisted provider response. The only second attempt
+ * is with the fallback model, after a refusal that comes before any work and is not billed.
+ */
 export async function generateSummary(
   transcript: string, apiKey: string, durationMs?: number, options: SummaryOptions = {},
 ): Promise<MeetingSummary> {
   checkTranscript(transcript);
   if (!apiKey.trim()) throw new SummaryError('missing_key');
+  // Once accepted, a failure may have been charged and the user must be told so.
+  let accepted = false;
   try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
+    let model = options.model ?? SUMMARY_MODEL;
+    const signal = AbortSignal.timeout(TIMEOUT_MS);
+    const request = () => fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(180_000),
+      signal,
       body: JSON.stringify({
-        model: options.model ?? SUMMARY_MODEL, store: false, reasoning: { effort: 'medium' },
-        max_output_tokens: 24_000,
+        model, store: false, stream: true, reasoning: { effort: 'medium' },
+        max_output_tokens: MAX_OUTPUT_TOKENS,
         instructions: MUNICIPAL_SUMMARY_PROMPT,
         input: summaryInput(transcript, durationMs),
         text: { format: { type: 'json_schema', name: 'municipal_summary', strict: true, schema: summaryJsonSchema } },
@@ -58,20 +109,29 @@ export async function generateSummary(
     });
     // Log the status and the provider's own error code, never the body: it can echo
     // the transcript. Without this a field failure leaves no trace at all.
-    if (!response.ok) {
+    const refusalCode = async (refused: Response): Promise<string | undefined> => {
       let code: string | undefined;
-      try { code = ((await response.json()) as { error?: { code?: string } }).error?.code; }
+      try { code = ((await refused.json()) as { error?: { code?: string } }).error?.code; }
       catch { /* body absent or not JSON */ }
-      log.error(`Summary: provider returned HTTP ${response.status}${code ? ` (${code})` : ''}`);
-      throw new SummaryError('provider_error');
-    }
-    const payload = await response.json() as {
-      status?: string;
-      incomplete_details?: { reason?: string };
-      usage?: unknown;
-      output?: Array<{ type: string; content?: Array<{ type: string; text?: string }> }>;
+      log.error(`Summary: provider returned HTTP ${refused.status}${code ? ` (${code})` : ''} for ${model}`);
+      return code;
     };
-    if (payload.usage !== undefined) options.onUsage?.(payload.usage);
+    let response = await request();
+    if (!response.ok) {
+      const code = await refusalCode(response);
+      if (code !== 'model_not_found' || model !== SUMMARY_MODEL) throw new SummaryError('provider_error');
+      model = SUMMARY_FALLBACK_MODEL;
+      log.warn(`Summary: this key has no access to ${SUMMARY_MODEL}, using ${model}`);
+      response = await request();
+      if (!response.ok) {
+        await refusalCode(response);
+        throw new SummaryError('provider_error');
+      }
+    }
+    accepted = true;
+    if (!response.body) throw new SummaryError('interrupted');
+    const payload = await readFinalResponse(response.body);
+    if (payload.usage !== undefined) options.onUsage?.(payload.usage, model);
     // Truncation and a server-side failure need different advice: only the first is
     // worth retrying unchanged, so they must not share one error code.
     if (payload.status === 'incomplete') {
@@ -79,8 +139,8 @@ export async function generateSummary(
       throw new SummaryError('incomplete');
     }
     if (payload.status !== 'completed') {
-      log.error(`Summary: provider reported status "${payload.status ?? 'missing'}"`);
-      throw new SummaryError('provider_error');
+      log.error(`Summary: provider reported status "${payload.status ?? 'missing'}" (${payload.error?.code ?? 'no code'})`);
+      throw new SummaryError('interrupted');
     }
     const content = (payload.output ?? []).filter(item => item.type === 'message').flatMap(item => item.content ?? []);
     if (content.some(item => item.type === 'refusal')) {
@@ -112,6 +172,6 @@ export async function generateSummary(
       throw new SummaryError('timeout');
     }
     log.error(`Summary: request failed (${error instanceof Error ? error.name : 'unknown'})`);
-    throw new SummaryError('provider_error');
+    throw new SummaryError(accepted ? 'interrupted' : 'provider_error');
   }
 }

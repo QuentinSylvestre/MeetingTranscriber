@@ -140,6 +140,39 @@ describe('settings/store', () => {
     expect(prefs.pricingRates).toEqual(DEFAULT_PRICING_RATES);
   });
 
+  describe('rates saved by an earlier version', () => {
+    const saved = {
+      assemblyai: { universal35ProPerHourUsd: 0.21, universal2PerHourUsd: 0.15, diarizationPerHourUsd: 0.02 },
+      elevenlabs: { perHourUsd: 0.22 },
+      openaiTranscribe: { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 },
+      openaiSummary: { inputPerMillionUsd: 4, outputPerMillionUsd: 20, cachedInputPerMillionUsd: 0.4 },
+      google: { inputPerMillionUsd: 2, outputPerMillionUsd: 12 },
+    };
+    async function read(onDisk: object) {
+      const fs = await import('fs');
+      vi.mocked(fs.existsSync).mockReturnValue(true);
+      vi.mocked(fs.readFileSync).mockReturnValue(JSON.stringify(onDisk));
+      return (await import('../../src/main/settings/store')).readPreferences();
+    }
+
+    it('move to the new defaults, leaving every other preference alone', async () => {
+      const { DEFAULT_PRICING_RATES } = await import('../../src/shared/ipc-types');
+      const prefs = await read({ pricingRates: saved, fontSize: 20, defaultProvider: 'openai' });
+      expect(prefs.pricingRates).toEqual(DEFAULT_PRICING_RATES);
+      expect(prefs).toMatchObject({ fontSize: 20, defaultProvider: 'openai' });
+    });
+
+    it('keep a rate the user edited', async () => {
+      const prefs = await read({ pricingRates: { ...saved, elevenlabs: { perHourUsd: 0.3 } } });
+      expect(prefs.pricingRates.elevenlabs.perHourUsd).toBe(0.3);
+      expect(prefs.pricingRates.google.inputPerMillionUsd).toBe(1.25);
+    });
+
+    it('are left alone once upgraded, even if set back to an old value', async () => {
+      expect((await read({ pricingRates: saved, pricingRatesVersion: 2 })).pricingRates).toEqual(saved);
+    });
+  });
+
   // testSecret returns 'not configured' when the key exists but has no stored value.
   // Uses a real valid key name (api_key_assemblyai) so assertValidSecretKey passes;
   // existsSync returns false (default) so readSecrets() returns {} and plaintext is null.

@@ -341,7 +341,7 @@ describe('summary export IPC', () => {
       expect(pendingPersist.get('job')).toEqual({
         summaryJson: JSON.stringify({ topics: [] }),
         transcript: '[00:01:05] Alice: Correction actuelle',
-        costUsd: 14,
+        costUsd: 7,
       });
 
       // A later rerender (no new provider request) recovers the stuck cost and
@@ -349,7 +349,7 @@ describe('summary export IPC', () => {
       expect(await rerender()).toEqual({ status: 'saved', filePath: 'C:\\exports\\summary.docx' });
       expect(mocks.generateSummary).toHaveBeenCalledTimes(1);
       expect(mocks.updateJobCost).toHaveBeenCalledTimes(2);
-      expect(mocks.updateJobCost).toHaveBeenNthCalledWith(2, 'job', 14);
+      expect(mocks.updateJobCost).toHaveBeenNthCalledWith(2, 'job', 7);
       expect(pendingPersist.has('job')).toBe(false);
     });
   });
@@ -360,14 +360,34 @@ describe('summary export IPC', () => {
         opts.onUsage?.({ input_tokens: 1_000_000, output_tokens: 500_000, input_tokens_details: { cached_tokens: 0 } });
         return { topics: [] };
       });
-      // DEFAULT_PRICING_RATES.openaiSummary: 4.00/output... input 4.00/M, output 20.00/M.
-      // cost = 1,000,000/1e6*4.00 + 500,000/1e6*20.00 = 4 + 10 = 14
+      // DEFAULT_PRICING_RATES.openaiSummary: input 2.00/M, output 10.00/M.
+      // cost = 1,000,000/1e6*2.00 + 500,000/1e6*10.00 = 2 + 5 = 7
       expect((await run()).status).toBe('saved');
-      expect(mocks.updateJobCost).toHaveBeenNthCalledWith(1, 'job', 14);
+      expect(mocks.updateJobCost).toHaveBeenNthCalledWith(1, 'job', 7);
 
       expect((await run()).status).toBe('saved');
       expect(mocks.updateJobCost).toHaveBeenCalledTimes(2);
-      expect(mocks.updateJobCost).toHaveBeenNthCalledWith(2, 'job', 14);
+      expect(mocks.updateJobCost).toHaveBeenNthCalledWith(2, 'job', 7);
+    });
+
+    it('bills a summary written by the fallback model at that model\u2019s own price', async () => {
+      mocks.generateSummary.mockImplementation(async (_t: string, _k: string, _d: number, opts: { onUsage?: (u: unknown, m: string) => void }) => {
+        opts.onUsage?.({ input_tokens: 1_000_000, output_tokens: 500_000 }, 'gpt-5.6-sol');
+        return { topics: [] };
+      });
+      expect((await run()).status).toBe('saved');
+      expect(mocks.updateJobCost).toHaveBeenCalledWith('job', 20); // 1M at $5 + 0.5M at $30
+    });
+
+    it('counts input OpenAI stored in its cache at the higher rate it bills (usage from a real response)', async () => {
+      mocks.generateSummary.mockImplementation(async (_t: string, _k: string, _d: number, opts: { onUsage?: (u: unknown, m: string) => void }) => {
+        opts.onUsage?.({ input_tokens: 23127, output_tokens: 7566,
+          input_tokens_details: { cached_tokens: 0, cache_write_tokens: 23124 } }, 'gpt-5.6-sol');
+        return { topics: [] };
+      });
+      await run();
+      // 3 at $5/M + 23,124 at $6.25/M + 7,566 at $30/M
+      expect(mocks.updateJobCost.mock.calls[0][1]).toBeCloseTo(0.37152, 6);
     });
 
     it('does not update cost when the usage shape cannot be parsed', async () => {

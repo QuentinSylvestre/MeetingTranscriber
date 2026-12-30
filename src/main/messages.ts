@@ -22,10 +22,14 @@ const en = {
   close_transcription_message: 'Transcription in progress',
   close_transcription_detail: 'Cancel the transcription and quit, or wait for it to finish?',
   close_transcription_buttons: ['Cancel & Quit', 'Wait'],
+  close_summary_message: 'A summary is being written',
+  close_summary_detail: 'If you quit now it will be lost, and it may still be charged. Wait for it to finish?',
+  close_summary_buttons: ['Quit anyway', 'Wait'],
   recovered_title: 'Recovered recording {{date}}',
-  recovered_error:
-    'This recording was interrupted before it could be transcribed. The audio was saved: ' +
-    'use Transcribe (Upload) to transcribe it.',
+  update_ready_message: 'A new version is ready ({{version}})',
+  update_ready_detail:
+    'Restart now to install it (about a minute), or later: it installs by itself the next time you close the application.',
+  update_ready_buttons: ['Restart now', 'Later'],
   folder_unusable: 'The recordings folder cannot be used ({{dir}}): {{reason}}',
 };
 
@@ -38,10 +42,14 @@ const fr: Record<keyof typeof en, string | string[]> = {
   close_transcription_message: 'Transcription en cours',
   close_transcription_detail: 'Annuler la transcription et quitter, ou attendre qu\'elle se termine ?',
   close_transcription_buttons: ['Annuler et quitter', 'Attendre'],
+  close_summary_message: 'Compte rendu en cours de rédaction',
+  close_summary_detail: 'Si vous quittez maintenant, il sera perdu et pourra quand même être facturé. Attendre la fin ?',
+  close_summary_buttons: ['Quitter quand même', 'Attendre'],
   recovered_title: 'Enregistrement récupéré {{date}}',
-  recovered_error:
-    'Cet enregistrement a été interrompu avant d\'avoir pu être transcrit. L\'audio a été sauvegardé : ' +
-    'utilisez Transcrire pour le transcrire.',
+  update_ready_message: 'Une nouvelle version est prête ({{version}})',
+  update_ready_detail:
+    'Redémarrez maintenant pour l\'installer (environ une minute), ou plus tard : elle s\'installera toute seule à la prochaine fermeture de l\'application.',
+  update_ready_buttons: ['Redémarrer maintenant', 'Plus tard'],
   folder_unusable: 'Le dossier des enregistrements est inutilisable ({{dir}}) : {{reason}}',
 };
 

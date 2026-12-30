@@ -52,6 +52,7 @@ beforeAll(() => {
   db.exec(sql);
   const sql002 = fs.readFileSync(path.join(MIGRATIONS_DIR, '002_add_cost_and_summaries.sql'), 'utf-8');
   db.exec(sql002);
+  db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, '003_add_job_retry.sql'), 'utf-8'));
 });
 
 afterAll(() => {
@@ -79,6 +80,30 @@ describe.skipIf(!Database)('jobs CRUD', () => {
     expect(retrieved).not.toBeNull();
     expect(retrieved?.title).toBe('Test Meeting');
     expect(retrieved?.provider).toBe('assemblyai');
+  });
+
+  it('resets a failed job for retry without losing its identity or what it already cost', async () => {
+    const { createJob, getJob, resetJobForRetry, setProviderJobId, updateJobCost, updateJobStatus } = await import('../../src/main/db/jobs');
+    const { getTranscript, saveTranscript } = await import('../../src/main/db/transcript');
+    const id = 'job-retry';
+    createJob({
+      id, title: 'Retry', created_at: 1, audio_path: '/tmp/r.mp3', duration_s: null, provider: 'openai',
+      model: 'm', language: 'fr', status: 'pending', error_msg: null, chunk_count: 1, speaker_hint: '{"mode":"exact","count":2}',
+    });
+    setProviderJobId(id, 'tx');
+    updateJobCost(id, 0.1);
+    const turn = { id: `${id}-0-0`, job_id: id, chunk_index: 0, speaker_label: 'A', start_ms: 0, end_ms: 1, text: 'x', original_text: 'x' };
+    saveTranscript([turn]);
+    updateJobStatus(id, 'failed', 'network');
+
+    resetJobForRetry(id, 'assemblyai');
+
+    expect(getJob(id)).toMatchObject({
+      title: 'Retry', status: 'pending', error_msg: null, provider: 'assemblyai',
+      provider_job_id: 'tx', speaker_hint: '{"mode":"exact","count":2}', cost_usd: 0.1,
+    });
+    expect(getTranscript(id)).toEqual([]);
+    expect(() => saveTranscript([turn])).not.toThrow();
   });
 
   it('updates job status', async () => {
@@ -453,7 +478,7 @@ describe.skipIf(!Database)('initDb() migration runner (real implementation)', ()
   }
 
   function listBackups(dir: string): string[] {
-    return fs.readdirSync(dir).filter((f) => f.startsWith('db.sqlite.bak-pre-v2-'));
+    return fs.readdirSync(dir).filter((f) => f.startsWith('db.sqlite.bak-pre-v3-'));
   }
 
   it('a fresh install (no pre-existing db file) produces no pre-migration backup', () => {
@@ -462,7 +487,7 @@ describe.skipIf(!Database)('initDb() migration runner (real implementation)', ()
     const dbPath = path.join(tmpDir, 'db.sqlite');
     expect(fs.existsSync(dbPath)).toBe(true);
     expect(listBackups(tmpDir)).toHaveLength(0);
-    expect(real.getDb().pragma('user_version', { simple: true })).toBe(2);
+    expect(real.getDb().pragma('user_version', { simple: true })).toBe(3);
   });
 
   it('migrating an existing pre-v2 db produces exactly one backup, taken before the schema change', () => {
@@ -490,7 +515,7 @@ describe.skipIf(!Database)('initDb() migration runner (real implementation)', ()
     }
 
     const liveDb = real.getDb();
-    expect(liveDb.pragma('user_version', { simple: true })).toBe(2);
+    expect(liveDb.pragma('user_version', { simple: true })).toBe(3);
     const liveColumns = liveDb.pragma('table_info(jobs)') as Array<{ name: string }>;
     expect(liveColumns.some((c) => c.name === 'cost_usd')).toBe(true);
     const preexisting = liveDb.prepare('SELECT title FROM jobs WHERE id = ?').get('job-preexisting') as
@@ -507,11 +532,25 @@ describe.skipIf(!Database)('initDb() migration runner (real implementation)', ()
     expect(listBackups(tmpDir)).toHaveLength(1);
     real.closeDb();
 
-    // A second initDb() against the same (now v2) file must not re-run the
+    // A second initDb() against the same (now v3) file must not re-run the
     // non-idempotent ALTER TABLE (which would throw "duplicate column name")
     // and must not create a second backup.
     expect(() => real.initDb()).not.toThrow();
     expect(listBackups(tmpDir)).toHaveLength(1);
   });
-});
 
+  it('upgrades a 0.2.0 database, keeping its jobs and backing it up first', () => {
+    const dbPath = path.join(tmpDir, 'db.sqlite');
+    seedPreexistingDb(dbPath);
+    const v2 = new Database!(dbPath);
+    v2.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, '002_add_cost_and_summaries.sql'), 'utf-8'));
+    v2.prepare('UPDATE jobs SET cost_usd = 0.5').run();
+    v2.close();
+
+    real.initDb();
+
+    expect(listBackups(tmpDir)).toHaveLength(1);
+    expect(real.getDb().prepare('SELECT title, cost_usd, provider_job_id, speaker_hint FROM jobs').all())
+      .toEqual([{ title: 'Pre-existing job', cost_usd: 0.5, provider_job_id: null, speaker_hint: null }]);
+  });
+});

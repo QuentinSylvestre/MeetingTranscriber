@@ -524,53 +524,14 @@ p  { color: var(--subtext0); line-height: 1.6; }
 }
 
 /* ── Progress view ─────────────────────────────────────── */
-.progress-log {
-  background: var(--crust);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--surface0);
-  padding: var(--space-3);
-  height: 200px;
-  overflow-y: auto;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  margin-bottom: var(--space-4);
-  align-self: stretch;
-}
-
-.progress-log-line { color: var(--subtext0); }
-.progress-log-line.error { color: var(--error); }
-.progress-log-line.done  { color: var(--success); }
-
-.progress-bar-track {
-  height: 4px;
-  background: var(--surface0);
-  border-radius: 2px;
-  overflow: hidden;
-  margin-bottom: var(--space-4);
-  align-self: stretch;
-}
-
-.progress-bar-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--blue));
-  border-radius: 2px;
-  animation: indeterminate 1.8s ease-in-out infinite;
-}
-
-@keyframes indeterminate {
-  0%   { width: 30%; transform: translateX(-100%); }
-  50%  { width: 60%; }
-  100% { width: 30%; transform: translateX(400%); }
-}
-
 /* ── Modal ──────────────────────────────────────────────── */
 /* .modal-backdrop is now the <dialog> element itself. showModal() puts it in the
-   top layer and centers it in the viewport by default, so the old fixed/inset/flex
-   centering is gone — we only need to strip the dialog's own default chrome
+   top layer. Its default centering is margin: auto, which the reset above removes, so
+   it is restored here. Otherwise we only need to strip the dialog's own default chrome
    (border/padding/background) so the visible surface is .modal-card underneath,
    and use ::backdrop for the dimming overlay that used to live on this rule. */
 .modal-backdrop {
+  margin: auto;
   border: none;
   padding: 0;
   background: transparent;
@@ -603,6 +564,57 @@ p  { color: var(--subtext0); line-height: 1.6; }
   margin-top: var(--space-4);
   margin-bottom: var(--space-2);
   text-align: center;
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.progress-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+}
+
+.progress-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--overlay1);
+}
+
+.progress-step.current { color: var(--text); font-weight: 600; }
+.progress-step.done    { color: var(--success); }
+
+.progress-step-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.progress-note {
+  font-size: 14px;
+  color: var(--subtext0);
+  margin-bottom: var(--space-2);
+}
+
+.progress-message {
+  text-align: center;
+  color: var(--subtext1);
+  margin-bottom: var(--space-3);
 }
 
 .modal-spinner {

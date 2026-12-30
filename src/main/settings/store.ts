@@ -3,7 +3,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import log from 'electron-log';
 import type { Preferences, PreferenceKey, ProviderName } from '../../shared/ipc-types';
-import { SECRET_KEY_NAMES, DEFAULT_PRICING_RATES, isValidPricingRates } from '../../shared/ipc-types';
+import {
+  SECRET_KEY_NAMES, DEFAULT_PRICING_RATES, PRICING_RATES_VERSION, isValidPricingRates, upgradePricingRates,
+} from '../../shared/ipc-types';
 
 // Warning: DEFAULT_PREFERENCES references app.getPath() at module initialization time.
 // This module must not be imported before app.whenReady() has been called.
@@ -16,6 +18,7 @@ const DEFAULT_PREFERENCES: Preferences = {
   includeTimestamps: true,
   fontSize: 18, // default; UI options defined in Phase 3 (SettingsView font size select)
   pricingRates: DEFAULT_PRICING_RATES,
+  pricingRatesVersion: PRICING_RATES_VERSION,
 };
 
 function getSecretsPath(): string {
@@ -116,7 +119,12 @@ export function readPreferences(): Preferences {
     // fallback is the simpler, more defensive choice.
     if (!isValidPricingRates(merged.pricingRates)) {
       merged.pricingRates = DEFAULT_PRICING_RATES;
+    } else if ((raw.pricingRatesVersion ?? 1) < PRICING_RATES_VERSION) {
+      // Any saved preference writes the whole file, so an install that never touched the
+      // rates still has the old defaults on disk. Persisted by the next setPreference.
+      merged.pricingRates = upgradePricingRates(merged.pricingRates);
     }
+    merged.pricingRatesVersion = PRICING_RATES_VERSION;
     return merged;
   } catch {
     log.error('Failed to parse preferences.json; using defaults');

@@ -61,7 +61,7 @@ describe('registerRecoveredRecording', () => {
     expect(registerRecoveredRecording(mp3)).toBe(true);
     expect(h.jobs).toHaveLength(1);
     expect(h.jobs[0]).toMatchObject({ id: 'job-123', audio_path: mp3, status: 'failed' });
-    expect(h.jobs[0].error_msg).toMatch(/Upload/);
+    expect(h.jobs[0].error_msg).toBe('recording_interrupted');
     expect(h.jobs[0].title).toMatch(/^Recovered recording/);
   });
 
@@ -70,7 +70,7 @@ describe('registerRecoveredRecording', () => {
     fs.writeFileSync(mp3, 'audio');
     registerRecoveredRecording(mp3);
     expect(h.jobs[0].title).toMatch(/^Enregistrement récupéré/);
-    expect(h.jobs[0].error_msg).toMatch(/Transcrire/);
+    expect(h.jobs[0].error_msg).toBe('recording_interrupted');
   });
 
   it('does nothing for a missing or empty file', () => {

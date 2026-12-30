@@ -242,4 +242,92 @@ describe('AssemblyAIProvider', () => {
     expect(createCallBody.speakers_expected).toBeUndefined();
     expect(createCallBody.speaker_options).toBeUndefined();
   });
+
+  const run = (options: object = {}, stages: string[] = [], signal = new AbortController().signal) =>
+    provider.transcribeFile('/fake/audio.mp3', { language: 'fr', diarize: true, ...options }, stage => { stages.push(stage); }, signal);
+  const ok = (value: unknown) => ({ ok: true, status: 200, json: async () => value });
+  const completed = ok({ status: 'completed', audio_duration: 10, utterances: [{ speaker: 'A', start: 0, end: 1000, text: 'Bonjour' }] });
+
+  it('requests the current model with its fallback, without filler words', async () => {
+    mockFetch.mockResolvedValueOnce(ok({ upload_url: 'u' })).mockResolvedValueOnce(ok({ id: 'tx' })).mockResolvedValueOnce(completed);
+    await run();
+    const body = JSON.parse(mockFetch.mock.calls[1][1].body as string);
+    expect(body.speech_models).toEqual(['assemblyai-stt-3-7', 'universal-2']);
+    expect(body.disfluencies).toBe(false);
+  });
+
+  it('rides out a dropped connection and server errors while waiting, and reports each stage once', async () => {
+    mockFetch.mockResolvedValueOnce(ok({ upload_url: 'u' })).mockResolvedValueOnce(ok({ id: 'tx' }))
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce({ ok: false, status: 502 })
+      .mockResolvedValueOnce(ok({ status: 'processing' })).mockResolvedValueOnce(ok({ status: 'processing' }))
+      .mockResolvedValueOnce(completed);
+    const stages: string[] = [];
+    expect((await run({}, stages))[0].turns).toHaveLength(1);
+    expect(stages).toEqual(['uploading', 'transcribing', 'reconnecting', 'transcribing']);
+  });
+
+  it('keeps the id of a transcript accepted while the user was cancelling', async () => {
+    const controller = new AbortController();
+    const onRemoteJob = vi.fn();
+    mockFetch.mockResolvedValueOnce(ok({ upload_url: 'u' })).mockImplementationOnce(async (_url, init) => {
+      controller.abort();
+      if (init.signal.aborted) throw init.signal.reason;
+      return ok({ id: 'tx' });
+    });
+    await expect(run({ onRemoteJob }, [], controller.signal)).rejects.toThrow('cancelled');
+    expect(onRemoteJob.mock.calls).toEqual([['tx']]);
+  });
+
+  it('gives up waiting when the connection never comes back', async () => {
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 60_000));
+    mockFetch.mockResolvedValueOnce(ok({ upload_url: 'u' })).mockResolvedValueOnce(ok({ id: 'tx' }))
+      .mockRejectedValue(new TypeError('fetch failed'));
+    await expect(run()).rejects.toThrow('fetch failed');
+    vi.restoreAllMocks();
+  });
+
+  it('does not keep checking with a key the service refuses', async () => {
+    mockFetch.mockResolvedValueOnce(ok({ upload_url: 'u' })).mockResolvedValueOnce(ok({ id: 'tx' }))
+      .mockResolvedValueOnce({ ok: false, status: 401 });
+    await expect(run()).rejects.toThrow('HTTP 401');
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('sends a dropped upload again but never the paid request', async () => {
+    mockFetch.mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValueOnce(ok({ upload_url: 'u' }))
+      .mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(run()).rejects.toThrow('fetch failed');
+    expect(mockFetch.mock.calls.map(call => call[0].split('/v2/')[1])).toEqual(['upload', 'upload', 'transcript']);
+  });
+
+  it('hands over the transcript id before waiting, and collects it on resume without paying again', async () => {
+    const onRemoteJob = vi.fn();
+    mockFetch.mockResolvedValueOnce(ok({ upload_url: 'u' })).mockResolvedValueOnce(ok({ id: 'tx' }))
+      .mockResolvedValueOnce({ ok: false, status: 401 });
+    await expect(run({ onRemoteJob })).rejects.toThrow();
+    expect(onRemoteJob.mock.calls).toEqual([['tx']]);
+
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValueOnce(completed);
+    expect((await run({ resumeId: 'tx' }))[0].turns).toHaveLength(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/v2\/transcript\/tx$/);
+  });
+
+  it('submits again when the transcript to resume no longer exists', async () => {
+    const onRemoteJob = vi.fn();
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce(ok({ upload_url: 'u' })).mockResolvedValueOnce(ok({ id: 'tx2' })).mockResolvedValueOnce(completed);
+    await run({ resumeId: 'tx', onRemoteJob });
+    expect(onRemoteJob.mock.calls).toEqual([[null], ['tx2']]);
+  });
+
+  it('forgets a transcript that ended in error, so a retry starts afresh', async () => {
+    const onRemoteJob = vi.fn();
+    mockFetch.mockResolvedValueOnce(ok({ status: 'error', error: 'Audio too noisy' }));
+    await expect(run({ resumeId: 'tx', onRemoteJob })).rejects.toThrow('Audio too noisy');
+    expect(onRemoteJob).toHaveBeenLastCalledWith(null);
+  });
 });

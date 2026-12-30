@@ -74,6 +74,19 @@ CREATE TABLE IF NOT EXISTS job_summaries (
 PRAGMA user_version = 2;
 `;
 
+// Adds what a failed job needs to be retried: the provider's own job id (so work already
+// submitted and paid for is collected, not redone) and the speaker count chosen at start.
+// Nullable columns only, so a 0.2.0 build can still open the migrated file. Mirrored in
+// src/main/db/migrations/003_add_job_retry.sql (documentation only).
+const MIGRATION_003 = `
+ALTER TABLE jobs ADD COLUMN provider_job_id TEXT;
+ALTER TABLE jobs ADD COLUMN speaker_hint TEXT;
+
+PRAGMA user_version = 3;
+`;
+
+const SCHEMA_VERSION = 3;
+
 export function getDb(): Database.Database {
   if (!_db) throw new Error('Database not initialized. Call initDb() first.');
   return _db;
@@ -113,7 +126,7 @@ export function initDb(): void {
   const version = _db.pragma('user_version', { simple: true }) as number;
 
   try {
-    if (dbAlreadyExisted && version < 2) {
+    if (dbAlreadyExisted && version < SCHEMA_VERSION) {
       // Safety net mirroring this project's established precedent for schema changes
       // against a live personal database. `dbAlreadyExisted` is the correct signal
       // (see comment above) — a fresh install (no pre-existing file, no real data
@@ -131,7 +144,7 @@ export function initDb(): void {
           'the backup copy may not include all recently-committed WAL data. Proceeding anyway.'
         );
       }
-      const backupPath = `${dbPath}.bak-pre-v2-${Date.now()}`;
+      const backupPath = `${dbPath}.bak-pre-v${SCHEMA_VERSION}-${Date.now()}`;
       try {
         fs.copyFileSync(dbPath, backupPath);
       } catch (backupErr) {
@@ -154,8 +167,13 @@ export function initDb(): void {
       migrate2();
       log.info('MIGRATION_002 applied successfully');
     }
+    if (version < 3) {
+      const migrate3 = _db.transaction(() => { _db!.exec(MIGRATION_003); });
+      migrate3();
+      log.info('MIGRATION_003 applied successfully');
+    }
   } catch (err) {
-    log.error('MIGRATION_002 (or its pre-migration backup) failed:', err);
+    log.error('Migration (or its pre-migration backup) failed:', err);
     throw err;
   }
 

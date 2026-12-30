@@ -4,13 +4,14 @@ import { getActiveJobId, cancelJob } from './transcription/runner';
 import { getStatus as getRecorderStatus, stopRecording, getAudioPath, waitForStart } from './recorder/index';
 import { registerRecoveredRecording, clearRecordingMarker } from './recorder/recovery';
 import { updateJobStatus, listJobs } from './db/jobs';
+import { isSummaryBusy } from './ipc/summary';
 import { msg, msgList } from './messages';
 
 let _beforeQuitRegistered = false;
 let _quitInProgress = false;
 
 function hasActiveWork(): boolean {
-  return getRecorderStatus() !== 'idle' || getActiveJobId() !== null;
+  return getRecorderStatus() !== 'idle' || getActiveJobId() !== null || isSummaryBusy();
 }
 
 /**
@@ -59,6 +60,19 @@ export async function confirmCloseWithActiveWork(win: BrowserWindow | null): Pro
     try { await stopRecording(); } catch (err) { log.error('Error settling recorder on close:', err); }
   }
 
+  // A summary cannot be cancelled or resumed, so the only choice is to wait or lose it.
+  if (isSummaryBusy() && win && !win.isDestroyed()) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      message: msg('close_summary_message'),
+      detail: msg('close_summary_detail'),
+      buttons: msgList('close_summary_buttons'),
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (response === 1) return false;
+  }
+
   if (getActiveJobId() !== null) {
     // After a recording was just handled, the job is cancelled without a second question,
     // as before. Otherwise ask, unless there is no window to ask through.
@@ -90,7 +104,8 @@ export function registerWindowCloseGuard(win: BrowserWindow): void {
   let approved = false;
   let asking = false;
   win.on('close', (event) => {
-    if (approved || !hasActiveWork()) return;
+    // A quit already agreed to must not ask again: a summary stays busy until the process ends.
+    if (approved || _quitInProgress || !hasActiveWork()) return;
     event.preventDefault();
     if (asking) return;
     asking = true;
@@ -137,7 +152,7 @@ export function recoverInterruptedJobs(): void {
   );
   for (const job of inProgress) {
     log.warn(`Recovering interrupted job ${job.id} (was: ${job.status})`);
-    updateJobStatus(job.id, 'failed', 'Interrupted by app close');
+    updateJobStatus(job.id, 'failed', 'interrupted');
   }
   if (inProgress.length > 0) {
     log.info(`Recovered ${inProgress.length} interrupted jobs`);

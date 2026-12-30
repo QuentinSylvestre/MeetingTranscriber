@@ -46,8 +46,7 @@ async function writeAtomically(filePath: string, buffer: Buffer): Promise<void> 
  * `updateJobCost` is a cumulative increment, not a set, so `costUsd` must be applied
  * at most once and cleared immediately after, never re-applied on a later retry.
  *
- * Exported (not closure-scoped like `busy`/`savedPaths` below) purely so tests can
- * inspect/seed it directly; see the comment on `busy`'s declaration.
+ * Exported purely so tests can inspect/seed it directly.
  */
 export const pendingPersist = new Map<string, { summaryJson: string; transcript: string; costUsd?: number }>();
 
@@ -59,7 +58,7 @@ export const pendingPersist = new Map<string, { summaryJson: string; transcript:
  * absent usage field must never silently compute as a real, defined zero cost (mirrors
  * this project's identical rule for transcription cost).
  */
-function parseOpenAiUsage(usage: unknown, jobId: string): number | undefined {
+function parseOpenAiUsage(usage: unknown, jobId: string, model?: string): number | undefined {
   try {
     if (typeof usage !== 'object' || usage === null) {
       log.warn(`Summary: usage field missing or not an object; cost not recorded (job ${jobId})`);
@@ -73,14 +72,17 @@ function parseOpenAiUsage(usage: unknown, jobId: string): number | undefined {
       return undefined;
     }
     let cachedTokens: number | undefined;
+    let cacheWriteTokens: number | undefined;
     const details = raw.input_tokens_details;
     if (typeof details === 'object' && details !== null) {
       const rawCached = (details as Record<string, unknown>).cached_tokens;
       if (typeof rawCached === 'number') cachedTokens = rawCached;
+      const rawWritten = (details as Record<string, unknown>).cache_write_tokens;
+      if (typeof rawWritten === 'number') cacheWriteTokens = rawWritten;
     }
     const rates = getPreference('pricingRates');
-    const cost = calculateSummaryCost({ inputTokens, outputTokens, cachedTokens }, rates);
-    log.info(`Summary: usage input=${inputTokens} output=${outputTokens} cached=${cachedTokens ?? 0} cost=$${cost.toFixed(4)} (job ${jobId})`);
+    const cost = calculateSummaryCost({ inputTokens, outputTokens, cachedTokens, cacheWriteTokens }, rates, model);
+    log.info(`Summary: usage input=${inputTokens} output=${outputTokens} cached=${cachedTokens ?? 0} written=${cacheWriteTokens ?? 0} cost=$${cost.toFixed(4)} (job ${jobId})`);
     return cost;
   } catch (error) {
     // Not currently reachable (getPreference falls back safely on any read
@@ -95,12 +97,12 @@ function parseOpenAiUsage(usage: unknown, jobId: string): number | undefined {
   }
 }
 
+let busy = false;
+/** True while a summary is being requested or saved; the updater must not offer a restart then. */
+export function isSummaryBusy(): boolean { return busy; }
+
 export function registerSummaryHandlers(): void {
-  // Closure-scoped, unlike `pendingPersist` above: nothing outside this module needs
-  // to inspect `busy`/`savedPaths` directly (tests drive them only through the IPC
-  // handlers), so they don't need module-level export. This app is single-instance
-  // locked, so the scoping mismatch has no behavioral effect either way.
-  let busy = false;
+  busy = false;
   // Only paths chosen by the native save dialog and successfully written here
   // can be opened. The renderer cannot ask shell.openPath to open an arbitrary file.
   const savedPaths = new Map<string, string>();
@@ -167,7 +169,7 @@ export function registerSummaryHandlers(): void {
       const durationMs = turns.reduce((end, turn) => Math.max(end, turn.end_ms), 0);
       let costUsd: number | undefined;
       const summary = await generateSummary(transcript, apiKey, durationMs, {
-        onUsage: usage => { costUsd = parseOpenAiUsage(usage, job.id); },
+        onUsage: (usage, model) => { costUsd = parseOpenAiUsage(usage, job.id, model); },
       });
       // From here the request is billed, so a local failure must never be reported as
       // a provider problem and must never discard the document that was paid for.
