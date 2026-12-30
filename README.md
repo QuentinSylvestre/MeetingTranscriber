@@ -24,17 +24,17 @@ The installer will be created at `dist-installer/Meeting Transcriber Setup <vers
 
 ## Setting up API Keys
 
-The app supports four transcription providers. You need an API key for at least one.
+The app supports three transcription providers. You need an API key for at least one.
 
-1. Open the app and navigate to **Settings**.
+1. Open the app and navigate to **Settings → Advanced settings**. The section opens by itself while the key of your chosen provider is missing.
 2. Enter your API key for one or more providers:
    - **AssemblyAI** — Sign up at [assemblyai.com](https://assemblyai.com). Strong French transcription with speaker diarization.
    - **ElevenLabs Scribe v3** — Sign up at [elevenlabs.io](https://elevenlabs.io). Supports long recordings up to 10 hours.
-   - **OpenAI gpt-4o-transcribe-diarize** — Sign up at [platform.openai.com](https://platform.openai.com). Requires audio chunking for recordings over 25 minutes. OpenAI shuts this model down on 26 February 2027.
    - **Google Gemini Transcribe 1** — Sign up at [aistudio.google.com](https://aistudio.google.com). 15-minute limit per chunk with diarization.
+   - **OpenAI** — Sign up at [platform.openai.com](https://platform.openai.com). Used for council summaries. Its transcription model, `gpt-4o-transcribe-diarize`, is no longer offered because OpenAI shuts it down on 26 February 2027; an installation that already uses it keeps working until then, with a warning in Settings.
 3. Click **Test** to verify your API key works.
 4. API keys are stored encrypted using Windows Credential Manager (DPAPI).
-5. **Settings → Pricing** shows the default per-provider billing rate (editable) used to compute the exact cost of each transcription and, once generated, each summary — not an estimate. Once a job completes, its cost appears in the transcription progress dialog; **History** shows the two combined as a single total once both exist. No figure is shown when a provider's response doesn't include the billing data needed to compute one, rather than showing a misleading `$0` — though a summary that is billed but then rejected by the model, or fails local validation, is a known exception: that cost is not currently recorded anywhere.
+5. **Settings → Advanced settings → Pricing** shows the default per-provider billing rate (editable) used to compute the exact cost of each transcription and, once generated, each summary — not an estimate. Once a job completes, its cost appears in the transcription progress dialog; **History** shows the two combined as a single total once both exist. No figure is shown when a provider's response doesn't include the billing data needed to compute one, rather than showing a misleading `$0` — though a summary that is billed but then rejected by the model, or fails local validation, is a known exception: that cost is not currently recorded anywhere.
 
 ## Recording Folder
 
@@ -74,20 +74,31 @@ A short internet cut does not stop a transcription: the app says it is reconnect
 After transcription, the **Transcript** view shows speaker-labeled turns.
 
 - **Click** a speaker label to seek to that point in the audio.
-- **Double-click** a speaker label to rename it. All occurrences of that speaker update.
+- Click **✎** next to a speaker label (or double-click the label) to rename it. All occurrences of that speaker update.
+- **Double-click** a sentence to correct it.
+
+Unrenamed speakers appear as `Speaker A`, or `Intervenant A` when the app is in French. Summaries always use the French form.
+
+The **✎** button also renames a meeting, in **History** and at the top of its transcript.
 
 ### Exporting
 
-- **Export transcript to .docx ⇩** saves the transcript as a Word (`.docx`) document.
-- **Copy transcript 📋** copies the transcript to the clipboard.
+- **Export transcript to .docx ⇩** saves the transcript as a Word (`.docx`) document, then shows where it was saved.
+- **Copy transcript 📋** copies the transcript to the clipboard and confirms it.
+
+If the document cannot be saved, usually because it is open in Word, the app says so.
 
 Each line of the generated document (and of the clipboard copy) uses the format: `[HH:MM:SS] Speaker Name: text`
 
 Timestamps can be disabled in **Settings → Export**.
 
+### Deleting a transcription
+
+Deleting from **History** removes the transcription and its stored summary from the app. The audio file and any Word documents you saved stay on the computer, and the confirmation says so.
+
 ### Municipal council summary
 
-1. Add an **OpenAI API key** in Settings. Your transcription provider can remain AssemblyAI or any other supported provider.
+1. Add an **OpenAI API key** in **Settings → Advanced settings**. Your transcription provider can remain AssemblyAI or any other supported provider.
 2. Open a completed transcript and finish any text or speaker-name corrections.
 3. Click **Compte rendu du conseil (.docx)** (or **Council summary (.docx)** in English) and confirm that you want to send the paid request.
 4. Choose where to save the document. Cancelling this dialog sends no API request and costs nothing.

@@ -17,8 +17,8 @@ function xmlText(xml: string): string[] {
     .replace(/&apos;/g, "'").replace(/&amp;/g, '&'));
 }
 
-async function render(title: string, turns: TranscriptTurn[], mappings: SpeakerMapping[], includeTimestamps: boolean) {
-  const buffer = await renderTranscriptDocx(title, turns, mappings, includeTimestamps);
+async function render(title: string, turns: TranscriptTurn[], mappings: SpeakerMapping[], includeTimestamps: boolean, lang: 'fr' | 'en' = 'en') {
+  const buffer = await renderTranscriptDocx(title, turns, mappings, includeTimestamps, lang);
   const zip = await JSZip.loadAsync(buffer);
   const file = zip.file('word/document.xml');
   expect(file).not.toBeNull();
@@ -53,7 +53,7 @@ describe('transcript docx export', () => {
   });
 
   it('matches the plain-text export content exactly, with timestamps enabled', async () => {
-    const lines = transcriptLines(turns, mappings, true);
+    const lines = transcriptLines(turns, mappings, true, 'en');
     expect(lines).toEqual([
       '[00:00:00] Alice: Bonjour tout le monde',
       '[00:01:05] spk_1: Salut',
@@ -63,13 +63,25 @@ describe('transcript docx export', () => {
   });
 
   it('omits timestamps when includeTimestamps is false', async () => {
-    const lines = transcriptLines(turns, mappings, false);
+    const lines = transcriptLines(turns, mappings, false, 'en');
     expect(lines).toEqual([
       'Alice: Bonjour tout le monde',
       'spk_1: Salut',
     ]);
     const { text } = await render(TITLE, turns, mappings, false);
     expect(text).toEqual([TITLE, ...lines]);
+  });
+
+  it('names unrenamed speakers in French in a French document, and leaves chosen names alone', async () => {
+    const recorded = [
+      turn({ id: 't1', speaker_label: 'Speaker A', text: 'Bonjour' }),
+      turn({ id: 't2', speaker_label: 'Speaker B', text: 'Salut' }),
+      turn({ id: 't3', chunk_index: 1, speaker_label: 'Chunk 1 – Speaker 0', text: 'Merci' }),
+    ];
+    const named = [{ job_id: 'job1', chunk_index: 0, speaker_label: 'Speaker B', display_name: 'Speaker Pelosi' }];
+    const { text } = await render(TITLE, recorded, named, false, 'fr');
+    expect(text).toEqual([TITLE, 'Intervenant A: Bonjour', 'Speaker Pelosi: Salut', 'Partie 2 – Intervenant 0: Merci']);
+    expect(transcriptLines(recorded, [], false, 'en')[0]).toBe('Speaker A: Bonjour');
   });
 
   it('renders a heading-only document for zero turns', async () => {
@@ -104,7 +116,7 @@ describe('transcript docx export', () => {
       { job_id: 'job1', chunk_index: 0, speaker_label: 'A', display_name: 'Alice' },
       { job_id: 'job1', chunk_index: 1, speaker_label: 'A', display_name: 'Bob' },
     ];
-    const lines = transcriptLines(crossChunkTurns, crossChunkMappings, false);
+    const lines = transcriptLines(crossChunkTurns, crossChunkMappings, false, 'en');
     expect(lines).toEqual([
       'Alice: First chunk line',
       'Bob: Second chunk line',

@@ -1,4 +1,6 @@
 import React, { useState, useRef } from 'react';
+import { useI18n } from '../hooks/useI18n';
+import RenameButton from './RenameButton';
 
 interface Props {
   displayName: string;
@@ -7,6 +9,7 @@ interface Props {
 }
 
 export default function SpeakerLabel({ displayName, onRename, onSeek }: Props): React.ReactElement {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(displayName);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -35,23 +38,26 @@ export default function SpeakerLabel({ displayName, onRename, onSeek }: Props): 
           if (e.key === 'Enter') commit();
           if (e.key === 'Escape') setEditing(false);
         }}
-        aria-label="Rename speaker"
+        aria-label={t('rename_input_label')}
       />
     );
   }
 
   return (
-    <span
-      className="speaker-name"
-      onClick={onSeek}
-      onDoubleClick={startEdit}
-      title="Click to seek · Double-click to rename"
-      role="button"
-      tabIndex={0}
-      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && startEdit()}
-      aria-label={`${displayName} — click to seek, double-click to rename`}
-    >
-      {displayName}
+    <span className="speaker-label">
+      <span
+        className="speaker-name"
+        onClick={onSeek}
+        onDoubleClick={startEdit}
+        title={t('transcript_seek')}
+        role="button"
+        tabIndex={0}
+        onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && onSeek()}
+        aria-label={`${displayName} — ${t('transcript_seek')}`}
+      >
+        {displayName}
+      </span>
+      <RenameButton label={t('transcript_rename_speaker')} onClick={startEdit} />
     </span>
   );
 }

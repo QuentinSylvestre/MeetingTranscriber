@@ -16,6 +16,7 @@ import * as path from 'path';
 import log from 'electron-log';
 import { createJob, listJobs } from '../db/jobs';
 import { getPreference } from '../settings/store';
+import { formatDateTime } from '../../shared/format';
 import { msg } from '../messages';
 
 const MARKER_SUFFIX = '.recording';
@@ -54,7 +55,7 @@ export function registerRecoveredRecording(audioPath: string): boolean {
   const id = path.basename(audioPath, path.extname(audioPath));
   createJob({
     id,
-    title: msg('recovered_title', { date: new Date(fs.statSync(audioPath).mtimeMs).toLocaleString() }),
+    title: msg('recovered_title', { date: formatDateTime(fs.statSync(audioPath).mtimeMs, getPreference('appLanguage')) }),
     created_at: Date.now(),
     audio_path: audioPath,
     duration_s: null,

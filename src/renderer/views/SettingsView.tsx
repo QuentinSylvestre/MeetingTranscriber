@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useSettings } from '../hooks/useSettings';
 import { useI18n } from '../hooks/useI18n';
-import { PROVIDER_NAMES, PROVIDER_LABELS, SECRET_KEY_NAMES, DEFAULT_PRICING_RATES, isValidPricingRates } from '../../shared/ipc-types';
+import { PROVIDER_NAMES, OFFERED_TRANSCRIPTION_PROVIDERS, PROVIDER_LABELS, SECRET_KEY_NAMES, DEFAULT_PRICING_RATES, isValidPricingRates } from '../../shared/ipc-types';
 import type { ProviderName, PricingRates } from '../../shared/ipc-types';
 import type { I18nKey } from '../i18n';
 
@@ -96,6 +96,9 @@ export default function SettingsView(): React.ReactElement {
   // been confirmed persisted yet (set in handlePricingFieldChange, cleared once
   // handlePricingBlur's save resolves). Drives the beforeunload flush below.
   const [pricingDirty, setPricingDirty] = useState(false);
+  // Closed by default: a non-technical user needs none of it once the keys are in place.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
 
   // Provider descriptions — re-derive only when language changes
@@ -144,6 +147,12 @@ export default function SettingsView(): React.ReactElement {
       document.documentElement.style.setProperty('--font-size-base', `${sizeVal}px`);
       document.documentElement.style.setProperty('--font-size-ui', `${sizeVal - 1}px`);
       setPrefsLoaded(true);
+      // Other screens send the user here when the key is missing, so show where it goes.
+      return hasSecret(SECRET_KEY_NAMES[provVal]).then(present => {
+        if (present || !advancedRef.current) return;
+        advancedRef.current.open = true; // its toggle event updates advancedOpen
+        advancedRef.current.scrollIntoView();
+      });
     }).catch(console.error);
   }, []);
 
@@ -275,34 +284,25 @@ export default function SettingsView(): React.ReactElement {
         <div className="page-subtitle">{t('settings_subtitle')}</div>
       </div>
 
-      {/* Transcription defaults card */}
+      {/* Accessibility card */}
       <div className="card" style={{ maxWidth: 520, marginBottom: 'var(--space-4)' }}>
         <div className="card-body">
-          <h3 style={{ marginBottom: 'var(--space-4)' }}>{t('settings_transcription_heading')}</h3>
-          <div className="grid-2">
-            <div className="form-group">
-              <label className="form-label">{t('settings_provider_label')}</label>
-              <select
-                className="form-select"
-                value={defaultProvider}
-                onChange={e => void handleProviderChange(e.target.value as ProviderName)}
-                disabled={!prefsLoaded}
-              >
-                {PROVIDER_NAMES.map(p => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label">{t('settings_language_label')}</label>
-              <select
-                className="form-select"
-                value={defaultLanguage}
-                onChange={e => void handleLanguageChange(e.target.value as 'fr' | 'en')}
-                disabled={!prefsLoaded}
-              >
-                <option value="fr">{t('lang_option_fr')}</option>
-                <option value="en">{t('lang_option_en')}</option>
-              </select>
-            </div>
+          <h3 style={{ marginBottom: 'var(--space-4)' }}>{t('settings_fontsize_heading')}</h3>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="font-size-select">{t('settings_fontsize_label')}</label>
+            <select
+              id="font-size-select"
+              className="form-select"
+              value={fontSize ?? ''}
+              onChange={e => void handleFontSizeChange(Number(e.target.value))}
+              disabled={!prefsLoaded}
+              style={{ maxWidth: 200 }}
+            >
+              <option value={14}>{t('settings_fontsize_medium')}</option>
+              <option value={16}>{t('settings_fontsize_large')}</option>
+              <option value={18}>{t('settings_fontsize_xl')}</option>
+              <option value={20}>{t('settings_fontsize_xxl')}</option>
+            </select>
           </div>
         </div>
       </div>
@@ -322,6 +322,25 @@ export default function SettingsView(): React.ReactElement {
             >
               <option value="en">English</option>
               <option value="fr">Français</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Transcription defaults card */}
+      <div className="card" style={{ maxWidth: 520, marginBottom: 'var(--space-4)' }}>
+        <div className="card-body">
+          <h3 style={{ marginBottom: 'var(--space-4)' }}>{t('settings_transcription_heading')}</h3>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label">{t('settings_language_label')}</label>
+            <select
+              className="form-select"
+              value={defaultLanguage}
+              onChange={e => void handleLanguageChange(e.target.value as 'fr' | 'en')}
+              disabled={!prefsLoaded}
+            >
+              <option value="fr">{t('lang_option_fr')}</option>
+              <option value="en">{t('lang_option_en')}</option>
             </select>
           </div>
         </div>
@@ -347,117 +366,111 @@ export default function SettingsView(): React.ReactElement {
         </div>
       </div>
 
-      {/* Accessibility card */}
-      <div className="card" style={{ maxWidth: 520, marginBottom: 'var(--space-4)' }}>
-        <div className="card-body">
-          <h3 style={{ marginBottom: 'var(--space-4)' }}>{t('settings_fontsize_heading')}</h3>
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label" htmlFor="font-size-select">{t('settings_fontsize_label')}</label>
-            <select
-              id="font-size-select"
-              className="form-select"
-              value={fontSize ?? ''}
-              onChange={e => void handleFontSizeChange(Number(e.target.value))}
-              disabled={!prefsLoaded}
-              style={{ maxWidth: 200 }}
-            >
-              <option value={14}>{t('settings_fontsize_medium')}</option>
-              <option value={16}>{t('settings_fontsize_large')}</option>
-              <option value={18}>{t('settings_fontsize_xl')}</option>
-              <option value={20}>{t('settings_fontsize_xxl')}</option>
-            </select>
-          </div>
-        </div>
-      </div>
+      <details ref={advancedRef} className="settings-advanced" open={advancedOpen} onToggle={e => setAdvancedOpen(e.currentTarget.open)}>
+        <summary>{t('settings_advanced')}<span>{t('settings_advanced_hint')}</span></summary>
 
-      {/* Pricing card */}
-      <div className="card" style={{ maxWidth: 520, marginBottom: 'var(--space-4)' }}>
-        <div className="card-body">
-          <h3 style={{ marginBottom: 'var(--space-4)' }}>{t('settings_pricing_heading')}</h3>
-          <div className="grid-2">
-            {PRICING_FIELDS.map(spec => (
-              <div className="form-group" key={spec.labelKey}>
-                <label className="form-label" htmlFor={`pricing-${spec.labelKey}`}>{t(spec.labelKey)}</label>
-                <input
-                  id={`pricing-${spec.labelKey}`}
-                  className="form-input"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={pricingRates ? spec.get(pricingRates) : ''}
-                  onChange={e => handlePricingFieldChange(spec, e.target.value)}
-                  onBlur={() => void handlePricingBlur()}
-                  disabled={!prefsLoaded}
-                />
-              </div>
-            ))}
-          </div>
+        <div className="form-group">
+          <label className="form-label">{t('settings_provider_label')}</label>
+          <select
+            className="form-select"
+            value={defaultProvider}
+            onChange={e => void handleProviderChange(e.target.value as ProviderName)}
+            disabled={!prefsLoaded}
+          >
+            {PROVIDER_NAMES.filter(p => OFFERED_TRANSCRIPTION_PROVIDERS.includes(p) || p === defaultProvider).map(p => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
+          </select>
+          {defaultProvider === 'openai' && <p className="text-error text-sm">{t('settings_openai_sunset')}</p>}
         </div>
-      </div>
 
-      <h3 style={{ marginBottom: 'var(--space-3)' }}>{t('settings_apikeys_heading')}</h3>
-      {PROVIDER_NAMES.map(p => {
-        const s = status[p];
-        return (
-          <div key={p} className={`provider-card${s.configured ? ' is-configured' : ''}`}>
-            <div className="provider-header">
-              <div>
-                <div className="provider-name">{PROVIDER_LABELS[p]}</div>
-                <div style={{ fontSize: 11, color: 'var(--overlay1)', marginTop: 2 }}>
-                  {PROVIDER_DESCRIPTIONS[p]}
+        <h3 style={{ marginBottom: 'var(--space-3)' }}>{t('settings_apikeys_heading')}</h3>
+        {PROVIDER_NAMES.map(p => {
+          const s = status[p];
+          return (
+            <div key={p} className={`provider-card${s.configured ? ' is-configured' : ''}`}>
+              <div className="provider-header">
+                <div>
+                  <div className="provider-name">{p === 'openai' ? 'OpenAI' : PROVIDER_LABELS[p]}</div>
+                  <div style={{ fontSize: 11, color: 'var(--overlay1)', marginTop: 2 }}>
+                    {PROVIDER_DESCRIPTIONS[p]}
+                  </div>
+                </div>
+                <div className="provider-actions">
+                  {s.result === 'valid' && <span className="badge badge-success">{t('settings_valid')}</span>}
+                  {s.result === 'invalid' && <span className="badge badge-error" title={s.error}>{t('settings_invalid')} {s.error?.slice(0,30) ?? 'Invalid'}</span>}
+                  <span className={`badge ${s.configured ? 'badge-success' : 'badge-neutral'}`}>
+                    {s.configured ? t('settings_configured') : t('settings_not_set')}
+                  </span>
                 </div>
               </div>
-              <div className="provider-actions">
-                {s.result === 'valid' && <span className="badge badge-success">{t('settings_valid')}</span>}
-                {s.result === 'invalid' && <span className="badge badge-error" title={s.error}>{t('settings_invalid')} {s.error?.slice(0,30) ?? 'Invalid'}</span>}
-                <span className={`badge ${s.configured ? 'badge-success' : 'badge-neutral'}`}>
-                  {s.configured ? t('settings_configured') : t('settings_not_set')}
-                </span>
-              </div>
-            </div>
 
-            <div style={{ display: 'flex', gap: 8 }}>
-              <div style={{ flex: 1, position: 'relative' }}>
-                <input
-                  className="form-input"
-                  type={show[p] ? 'text' : 'password'}
-                  placeholder={s.configured ? t('settings_key_placeholder_set') : t('settings_key_placeholder_unset')}
-                  value={inputs[p]}
-                  onChange={e => setInputs(prev => ({ ...prev, [p]: e.target.value }))}
-                  onKeyDown={e => e.key === 'Enter' && handleSave(p)}
-                  style={{ paddingRight: 40 }}
-                  aria-label={`API key for ${PROVIDER_LABELS[p]}`}
-                />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ flex: 1, position: 'relative' }}>
+                  <input
+                    className="form-input"
+                    type={show[p] ? 'text' : 'password'}
+                    placeholder={s.configured ? t('settings_key_placeholder_set') : t('settings_key_placeholder_unset')}
+                    value={inputs[p]}
+                    onChange={e => setInputs(prev => ({ ...prev, [p]: e.target.value }))}
+                    onKeyDown={e => e.key === 'Enter' && handleSave(p)}
+                    style={{ paddingRight: 40 }}
+                    aria-label={`${t('settings_apikeys_heading')} — ${PROVIDER_LABELS[p]}`}
+                  />
+                  <button
+                    onClick={() => setShow(prev => ({ ...prev, [p]: !prev[p] }))}
+                    style={{
+                      position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)',
+                      background: 'none', border: 'none', cursor: 'pointer',
+                      color: 'var(--overlay1)', fontSize: 14, padding: 2,
+                    }}
+                    aria-label={show[p] ? t('settings_hide_key') : t('settings_show_key')}
+                  >
+                    {show[p] ? '🙈' : '👁'}
+                  </button>
+                </div>
                 <button
-                  onClick={() => setShow(prev => ({ ...prev, [p]: !prev[p] }))}
-                  style={{
-                    position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)',
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    color: 'var(--overlay1)', fontSize: 14, padding: 2,
-                  }}
-                  aria-label={show[p] ? t('settings_hide_key') : t('settings_show_key')}
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleSave(p)}
+                  disabled={!inputs[p].trim()}
                 >
-                  {show[p] ? '🙈' : '👁'}
+                  {t('settings_save')}
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => handleTest(p)}
+                  disabled={!s.configured || s.testing}
+                >
+                  {s.testing ? '…' : t('settings_test')}
                 </button>
               </div>
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => handleSave(p)}
-                disabled={!inputs[p].trim()}
-              >
-                {t('settings_save')}
-              </button>
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => handleTest(p)}
-                disabled={!s.configured || s.testing}
-              >
-                {s.testing ? '…' : t('settings_test')}
-              </button>
+            </div>
+          );
+        })}
+
+        {/* Pricing card */}
+        <div className="card" style={{ maxWidth: 520, marginBottom: 'var(--space-4)' }}>
+          <div className="card-body">
+            <h3 style={{ marginBottom: 'var(--space-4)' }}>{t('settings_pricing_heading')}</h3>
+            <div className="grid-2">
+              {PRICING_FIELDS.filter(spec => defaultProvider === 'openai' || !spec.labelKey.startsWith('settings_pricing_openai_transcribe')).map(spec => (
+                <div className="form-group" key={spec.labelKey}>
+                  <label className="form-label" htmlFor={`pricing-${spec.labelKey}`}>{t(spec.labelKey)}</label>
+                  <input
+                    id={`pricing-${spec.labelKey}`}
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={pricingRates ? spec.get(pricingRates) : ''}
+                    onChange={e => handlePricingFieldChange(spec, e.target.value)}
+                    onBlur={() => void handlePricingBlur()}
+                    disabled={!prefsLoaded}
+                  />
+                </div>
+              ))}
             </div>
           </div>
-        );
-      })}
+        </div>
+      </details>
     </div>
   );
 }

@@ -443,6 +443,10 @@ export function isValidPricingRates(value: unknown): value is PricingRates {
 
 export const PROVIDER_NAMES: ProviderName[] = ['assemblyai', 'elevenlabs', 'openai', 'google'];
 
+/** OpenAI's transcription model shuts down on 2027-02-26: no longer offered, but it keeps
+ *  working for whoever already chose it. Its key is still what summaries use. */
+export const OFFERED_TRANSCRIPTION_PROVIDERS: ProviderName[] = PROVIDER_NAMES.filter(p => p !== 'openai');
+
 export const PROVIDER_LABELS: Record<ProviderName, string> = {
   assemblyai: 'AssemblyAI',
   elevenlabs: 'ElevenLabs Scribe v3',

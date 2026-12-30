@@ -46,8 +46,9 @@ export function useTranscript(jobId: string | null) {
     });
   }, [jobId]);
 
-  const getDisplayName = useCallback((chunkIndex: number, speakerLabel: string): string => {
-    return speakerMappings.get(`${chunkIndex}::${speakerLabel}`) || speakerLabel;
+  /** The name the user gave, or undefined while the speaker is still unnamed. */
+  const getDisplayName = useCallback((chunkIndex: number, speakerLabel: string): string | undefined => {
+    return speakerMappings.get(`${chunkIndex}::${speakerLabel}`);
   }, [speakerMappings]);
 
   const updateTurnText = useCallback(async (id: string, text: string) => {

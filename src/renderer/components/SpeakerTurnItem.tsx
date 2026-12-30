@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import SpeakerLabel from './SpeakerLabel';
+import { useI18n } from '../hooks/useI18n';
 import type { TranscriptTurn } from '../../shared/ipc-types';
 
 function fmt(ms: number): string {
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export default function SpeakerTurnItem({ turn, displayName, onRename, onSeek, onEditText }: Props): React.ReactElement {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(turn.text);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -71,10 +73,10 @@ export default function SpeakerTurnItem({ turn, displayName, onRename, onSeek, o
         onClick={() => onSeek(turn.start_ms)}
         role="button"
         tabIndex={0}
-        title="Click to seek to this position"
+        title={t('transcript_seek')}
         style={{ cursor: 'pointer' }}
         onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && onSeek(turn.start_ms)}
-        aria-label={`Seek to ${fmt(turn.start_ms)}`}
+        aria-label={`${t('transcript_seek')} (${fmt(turn.start_ms)})`}
       >
         {fmt(turn.start_ms)}
       </span>
@@ -92,7 +94,7 @@ export default function SpeakerTurnItem({ turn, displayName, onRename, onSeek, o
               setDraft(turn.text);
             }
           }}
-          aria-label="Edit turn text"
+          aria-label={t('transcript_edit_turn')}
         />
       ) : (
         <span
@@ -101,8 +103,8 @@ export default function SpeakerTurnItem({ turn, displayName, onRename, onSeek, o
           role="button"
           tabIndex={0}
           onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && startEdit()}
-          aria-label="Edit this turn text"
-          title="Double-click to edit"
+          aria-label={`${turn.text} — ${t('transcript_edit_turn')}`}
+          title={t('transcript_edit_turn')}
         >
           {turn.text}
         </span>

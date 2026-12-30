@@ -68,8 +68,9 @@ describe('registerRecoveredRecording', () => {
   it('words the recovered job in the app language', () => {
     h.lang = 'fr';
     fs.writeFileSync(mp3, 'audio');
+    fs.utimesSync(mp3, new Date(2026, 2, 5, 14, 30), new Date(2026, 2, 5, 14, 30));
     registerRecoveredRecording(mp3);
-    expect(h.jobs[0].title).toMatch(/^Enregistrement récupéré/);
+    expect(h.jobs[0].title).toBe('Enregistrement récupéré 5 mars 2026 à 14:30');
     expect(h.jobs[0].error_msg).toBe('recording_interrupted');
   });
 

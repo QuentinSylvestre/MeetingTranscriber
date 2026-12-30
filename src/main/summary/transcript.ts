@@ -1,12 +1,13 @@
 import type { SpeakerMapping, TranscriptTurn } from '../../shared/ipc-types';
+import { speakerName } from '../../shared/format';
 import { formatLine } from '../ipc/format-line';
 
-/** Always timestamp the current text, independently of plain-text export settings. */
+/** Always timestamped, and always in French like the summary itself, whatever the app's own settings. */
 export function summaryTranscript(turns: TranscriptTurn[], mappings: SpeakerMapping[]): string {
   const names = new Map(mappings.map(m => [`${m.chunk_index}::${m.speaker_label}`, m.display_name]));
   return [...turns].sort((a, b) => a.start_ms - b.start_ms)
     .filter(turn => turn.text.trim())
-    .map(turn => formatLine(names.get(`${turn.chunk_index}::${turn.speaker_label}`) || turn.speaker_label,
+    .map(turn => formatLine(names.get(`${turn.chunk_index}::${turn.speaker_label}`) || speakerName(turn.speaker_label, 'fr'),
       turn.start_ms, turn.text, true)).join('\n');
 }
 

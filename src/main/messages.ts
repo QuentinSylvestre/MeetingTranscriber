@@ -28,8 +28,12 @@ const en = {
   recovered_title: 'Recovered recording {{date}}',
   update_ready_message: 'A new version is ready ({{version}})',
   update_ready_detail:
-    'Restart now to install it (about a minute), or later: it installs by itself the next time you close the application.',
+    'Restart now: the application closes, then reopens by itself after two or three minutes. ' +
+    'Or later: it installs the next time you close the application. Wait three minutes before opening it again.',
   update_ready_buttons: ['Restart now', 'Later'],
+  export_dialog_title: 'Save the transcript',
+  file_type_word: 'Word document',
+  file_type_audio: 'Audio files',
   folder_unusable: 'The recordings folder cannot be used ({{dir}}): {{reason}}',
 };
 
@@ -48,8 +52,12 @@ const fr: Record<keyof typeof en, string | string[]> = {
   recovered_title: 'Enregistrement récupéré {{date}}',
   update_ready_message: 'Une nouvelle version est prête ({{version}})',
   update_ready_detail:
-    'Redémarrez maintenant pour l\'installer (environ une minute), ou plus tard : elle s\'installera toute seule à la prochaine fermeture de l\'application.',
+    'Redémarrer maintenant : l\'application se ferme, puis se rouvre toute seule après deux ou trois minutes. ' +
+    'Plus tard : elle s\'installera à la prochaine fermeture de l\'application. Attendez alors trois minutes avant de la rouvrir.',
   update_ready_buttons: ['Redémarrer maintenant', 'Plus tard'],
+  export_dialog_title: 'Enregistrer la transcription',
+  file_type_word: 'Document Word',
+  file_type_audio: 'Fichiers audio',
   folder_unusable: 'Le dossier des enregistrements est inutilisable ({{dir}}) : {{reason}}',
 };
 

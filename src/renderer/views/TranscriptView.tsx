@@ -4,6 +4,8 @@ import Modal from '../components/Modal';
 import SpeakerTurnItem from '../components/SpeakerTurnItem';
 import { useTranscript } from '../hooks/useTranscript';
 import { useI18n } from '../hooks/useI18n';
+import { speakerName } from '../../shared/format';
+import RenameButton from '../components/RenameButton';
 import { SUMMARY_MODEL, type Job, type TranscriptTurn } from '../../shared/ipc-types';
 import type { SummaryState } from '../hooks/useSummary';
 
@@ -14,7 +16,7 @@ interface Props {
 }
 
 export default function TranscriptView({ jobId, audioPath, summaryState, generatingJobId, onGenerateSummary, onOpenSummary, onRerenderSummary, onRefreshSummary }: Props): React.ReactElement {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { turns, loading, error, renameSpeaker, getDisplayName, updateTurnText, resetTranscript } = useTranscript(jobId);
   const audioPlayerRef = useRef<AudioPlayerRef>(null);
   const summarizing = generatingJobId === jobId;
@@ -28,6 +30,30 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
   // confirmation the destructive Reset action already uses.
   const confirmAndGenerate = () => {
     if (window.confirm(t('summary_confirm'))) onGenerateSummary();
+  };
+
+  const [notice, setNotice] = useState<{ failed: boolean; text: string; filePath?: string } | null>(null);
+  useEffect(() => { setNotice(null); }, [jobId]);
+
+  const exportToFile = async () => {
+    setNotice(null);
+    try {
+      const { exported, filePath } = await window.electronAPI.invoke('export:to-file', { jobId }) as { exported: boolean; filePath?: string };
+      if (exported) setNotice({ failed: false, text: t('transcript_exported'), filePath });
+    } catch (err) {
+      console.error('Transcript export failed', err);
+      setNotice({ failed: true, text: t('transcript_export_failed') });
+    }
+  };
+  const copyToClipboard = async () => {
+    setNotice(null);
+    try {
+      const { copied } = await window.electronAPI.invoke('export:to-clipboard', { jobId }) as { copied: boolean };
+      setNotice(copied ? { failed: false, text: t('transcript_copied') } : { failed: true, text: t('transcript_copy_failed') });
+    } catch (err) {
+      console.error('Transcript copy failed', err);
+      setNotice({ failed: true, text: t('transcript_copy_failed') });
+    }
   };
 
   // Job title state and inline editing
@@ -60,7 +86,7 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
         await window.electronAPI.invoke('db:update-job-title', { id: jobId, title: trimmed });
         setJobTitle(trimmed);
       } catch {
-        console.error('Failed to save title');
+        setNotice({ failed: true, text: t('rename_job_error') });
       }
     }
   };
@@ -94,7 +120,7 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-4)', paddingBottom: 'var(--space-4)', borderBottom: '1px solid var(--surface0)' }}>
-        <div>
+        <div style={{ flex: '1 0 30%' }}>
           {editingTitle ? (
             <input
               ref={titleInputRef}
@@ -106,21 +132,24 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
                 if (e.key === 'Enter') void commitTitleEdit();
                 if (e.key === 'Escape') setEditingTitle(false);
               }}
-              aria-label="Edit transcript title"
+              aria-label={t('rename_input_label')}
               style={{ fontSize: 'var(--text-lg)', fontWeight: 600, maxWidth: 400 }}
             />
           ) : (
-            <div
-              className="page-title"
-              onDoubleClick={startTitleEdit}
-              title={t('transcript_title_edit_hint')}
-              style={{ cursor: 'text' }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && startTitleEdit()}
-              aria-label={`${jobTitle || t('transcript_title_fallback')} — ${t('transcript_title_edit_hint')}`}
-            >
-              {jobTitle || t('transcript_title_fallback')}
+            <div style={{ display: 'flex', alignItems: 'baseline' }}>
+              <div
+                className="page-title"
+                onDoubleClick={startTitleEdit}
+                title={t('transcript_title_edit_hint')}
+                style={{ cursor: 'text' }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && startTitleEdit()}
+                aria-label={`${jobTitle || t('transcript_title_fallback')} — ${t('transcript_title_edit_hint')}`}
+              >
+                {jobTitle || t('transcript_title_fallback')}
+              </div>
+              <RenameButton label={t('rename_btn')} onClick={startTitleEdit} />
             </div>
           )}
           <div className="page-subtitle">
@@ -133,16 +162,19 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
             onClick={confirmAndGenerate} title={`${t('summary_hint')} — ${SUMMARY_MODEL}`}>
             {summarizing ? t('summary_generating') : t('summary_generate')}
           </button>
-          <button className="btn btn-success btn-sm" onClick={() => void window.electronAPI.invoke('export:to-file', { jobId })}>
+          <button className="btn btn-success btn-sm" disabled={turns.length === 0} onClick={() => void exportToFile()}>
             {t('transcript_btn_export')}
           </button>
-          <button className="btn btn-ghost btn-sm" onClick={() => void window.electronAPI.invoke('export:to-clipboard', { jobId })}>
+          <button className="btn btn-ghost btn-sm" disabled={turns.length === 0} onClick={() => void copyToClipboard()}>
             {t('transcript_btn_copy')}
           </button>
         </div>
       </div>
 
       {error && <p className="text-error text-sm mb-4">{error}</p>}
+      {notice && <p role={notice.failed ? 'alert' : 'status'} className={`text-sm mb-4 ${notice.failed ? 'text-error' : 'text-success'}`}>
+        {notice.text}{notice.filePath && <> <span className="selectable" style={{ overflowWrap: 'anywhere' }}>{notice.filePath}</span></>}
+      </p>}
       {summaryError && <p role="alert" className="text-error text-sm mb-4">
         {t(`summary_error_${summaryError}`)}
       </p>}
@@ -174,7 +206,8 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
 
       {/* Reset toolbar — sits directly above the turns list rather than the header,
           since it acts on the list immediately below it. */}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-2)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-2)' }}>
+        <span className="page-subtitle">{turns.length > 0 && t('transcript_edit_hint')}</span>
         <button
           className="btn btn-ghost btn-sm"
           onClick={() => {
@@ -200,7 +233,7 @@ export default function TranscriptView({ jobId, audioPath, summaryState, generat
               <SpeakerTurnItem
                 key={turn.id}
                 turn={turn}
-                displayName={getDisplayName(turn.chunk_index, turn.speaker_label)}
+                displayName={getDisplayName(turn.chunk_index, turn.speaker_label) || speakerName(turn.speaker_label, lang)}
                 onRename={name => void renameSpeaker(turn.chunk_index, turn.speaker_label, name)}
                 onSeek={onSeek}
                 onEditText={(id, text) => void updateTurnText(id, text)}

@@ -704,6 +704,24 @@ p  { color: var(--subtext0); line-height: 1.6; }
   flex-shrink: 0;
   padding-top: 1px;
 }
+.speaker-label { display: inline-flex; align-items: flex-start; flex-shrink: 0; }
+.rename-btn {
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--overlay1);
+  cursor: pointer;
+  font-size: var(--font-size-ui);
+  line-height: 1.2;
+  padding: 0 6px;
+  flex-shrink: 0;
+}
+.rename-btn:hover, .rename-btn:focus-visible { color: var(--accent); background: var(--surface0); }
+
+.settings-advanced { max-width: 520px; margin-top: var(--space-5); }
+.settings-advanced > summary { cursor: pointer; padding: var(--space-3) 0; color: var(--text); font-weight: 600; }
+.settings-advanced > summary span { display: block; font-weight: 400; font-size: calc(var(--font-size-ui) - 1px); color: var(--overlay1); margin-left: 16px; }
+
 .speaker-name:hover { color: var(--lavender); }
 
 .turn-text {

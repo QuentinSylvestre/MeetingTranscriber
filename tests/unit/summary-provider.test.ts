@@ -115,6 +115,11 @@ describe('summary transcript snapshot', () => {
     expect(input).toBe('[00:00:01] Alice: Texte corrigé\n[00:00:04] Bob: Texte corrigé');
     expect(input).not.toContain('original');
   });
+  it('gives unrenamed speakers a French name, so the French summary can quote it', () => {
+    const turn = { id: 't1', job_id: 'j', chunk_index: 0, speaker_label: 'Speaker A', start_ms: 1000,
+      end_ms: 2000, text: 'Bonjour', original_text: 'Bonjour' };
+    expect(summaryTranscript([turn], [])).toBe('[00:00:01] Intervenant A: Bonjour');
+  });
   it('keeps document filenames safe on Windows', () => {
     expect(summaryFilename('CON')).toBe('Compte rendu - CON.docx');
     expect(summaryFilename('séance: 2026/09')).toBe('Compte rendu - séance_ 2026_09.docx');

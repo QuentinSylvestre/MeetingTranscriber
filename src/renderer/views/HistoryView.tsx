@@ -3,6 +3,8 @@ import { useHistory } from '../hooks/useHistory';
 import { useI18n } from '../hooks/useI18n';
 import { jobStatusKey, transcriptionErrorKey } from '../i18n';
 import { classifyTranscriptionError } from '../../shared/ipc-types';
+import { formatDateTime } from '../../shared/format';
+import RenameButton from '../components/RenameButton';
 import type { Job } from '../../shared/ipc-types';
 
 interface HistoryViewProps {
@@ -24,12 +26,6 @@ const PROVIDER_SHORT: Record<string, string> = {
   openai:      'OpenAI',
   google:      'Google',
 };
-
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-}
 
 function formatDuration(s: number | null): string {
   if (!s) return '';
@@ -59,7 +55,7 @@ export function formatCost(usd: number): string {
 }
 
 export default function HistoryView({ onOpenJob, onRetryJob }: HistoryViewProps): React.ReactElement {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { jobs, loading, error, deleteJob, renameJob } = useHistory();
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -142,27 +138,30 @@ export default function HistoryView({ onOpenJob, onRetryJob }: HistoryViewProps)
                   if (e.key === 'Escape') setEditingId(null);
                 }}
                 onClick={e => e.stopPropagation()}
-                aria-label="Edit job title"
+                aria-label={t('rename_input_label')}
                 style={{ fontSize: 13, fontWeight: 600 }}
               />
             ) : (
-              <div
-                className="job-title"
-                onClick={e => e.stopPropagation()}
-                onDoubleClick={e => { e.stopPropagation(); startEdit(job); }}
-                title={t('transcript_title_edit_hint')}
-                style={{ cursor: 'text' }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && startEdit(job)}
-                aria-label={`${job.title} — ${t('transcript_title_edit_hint')}`}
-              >
-                {job.title}
+              <div style={{ display: 'flex', alignItems: 'baseline' }}>
+                <div
+                  className="job-title"
+                  onClick={e => e.stopPropagation()}
+                  onDoubleClick={e => { e.stopPropagation(); startEdit(job); }}
+                  title={t('transcript_title_edit_hint')}
+                  style={{ cursor: 'text' }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && startEdit(job)}
+                  aria-label={`${job.title} — ${t('transcript_title_edit_hint')}`}
+                >
+                  {job.title}
+                </div>
+                <RenameButton label={t('rename_btn')} onClick={() => startEdit(job)} />
               </div>
             )}
             {renameError?.id === job.id && <p className="text-error text-sm">{renameError.message}</p>}
             <div className="job-meta">
-              <span>{formatDate(job.created_at)}</span>
+              <span>{formatDateTime(job.created_at, lang)}</span>
               <span style={{ color: 'var(--surface2)' }}>·</span>
               <span>{PROVIDER_SHORT[job.provider] ?? job.provider}</span>
               {job.duration_s && <>
@@ -180,6 +179,11 @@ export default function HistoryView({ onOpenJob, onRetryJob }: HistoryViewProps)
             {job.status === 'failed' && job.error_msg && (
               <div style={{ fontSize: 13, color: 'var(--subtext0)', marginTop: 4 }}>
                 {t(transcriptionErrorKey(classifyTranscriptionError(job.error_msg)))}
+              </div>
+            )}
+            {confirmDelete === job.id && (
+              <div role="alert" style={{ fontSize: 13, color: 'var(--text)', marginTop: 4 }}>
+                {t('history_delete_note')}
               </div>
             )}
           </div>
@@ -213,7 +217,8 @@ export default function HistoryView({ onOpenJob, onRetryJob }: HistoryViewProps)
                 className="btn btn-ghost btn-sm"
                 onClick={() => setConfirmDelete(job.id)}
                 disabled={job.status === 'uploading' || job.status === 'transcribing'}
-                title={(job.status === 'uploading' || job.status === 'transcribing') ? t('history_delete_disabled_title') : undefined}
+                title={(job.status === 'uploading' || job.status === 'transcribing') ? t('history_delete_disabled_title') : t('history_btn_delete')}
+                aria-label={t('history_btn_delete')}
                 style={{ color: 'var(--overlay1)' }}
               >
                 ✕

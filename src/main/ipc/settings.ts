@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import log from 'electron-log';
 import * as store from '../settings/store';
+import { msg } from '../messages';
 import type { ProviderName, PreferenceKey, Preferences } from '../../shared/ipc-types';
 import { PROVIDER_NAMES, isValidPricingRates } from '../../shared/ipc-types';
 
@@ -46,7 +47,7 @@ export function registerSettingsHandlers(): void {
     const { dialog } = await import('electron');
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
-      filters: [{ name: 'Audio files', extensions: extensions.map(e => e.replace(/^\./, '')) }],
+      filters: [{ name: msg('file_type_audio'), extensions: extensions.map(e => e.replace(/^\./, '')) }],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];

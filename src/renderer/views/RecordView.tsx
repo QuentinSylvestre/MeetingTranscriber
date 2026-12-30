@@ -6,6 +6,7 @@ import { useSpeakerCountHint } from '../hooks/useSpeakerCountHint';
 import type { SpeakerCountMode } from '../hooks/useSpeakerCountHint';
 import type { RecorderError, RecorderErrorCode } from '../hooks/useRecorder';
 import { formatDuration } from '../hooks/recorderSession';
+import { formatDateTime } from '../../shared/format';
 import type { I18nKey } from '../i18n';
 import { PROVIDER_NAMES, PROVIDER_LABELS, SECRET_KEY_NAMES } from '../../shared/ipc-types';
 import type { ProviderName } from '../../shared/ipc-types';
@@ -34,7 +35,7 @@ function describeRecorderError(err: RecorderError, t: (key: I18nKey) => string):
 }
 
 export default function RecordView({ onStart }: RecordViewProps): React.ReactElement {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   // Distinguishes "no microphones" from "not enumerated yet" — both are an empty list.
   const [devicesEnumerated, setDevicesEnumerated] = useState(false);
@@ -123,7 +124,7 @@ export default function RecordView({ onStart }: RecordViewProps): React.ReactEle
 
     onStart?.({
       jobId,
-      title: t('record_default_title').replace('{{date}}', new Date().toLocaleString()),
+      title: t('record_default_title').replace('{{date}}', formatDateTime(Date.now(), lang)),
       audioPath,
       provider: config.provider,
       model: 'universal',
@@ -160,7 +161,7 @@ export default function RecordView({ onStart }: RecordViewProps): React.ReactEle
         {status === 'recording' && <div className="record-timer-dot" />}
         {status === 'paused' && (
           <span style={{ fontSize: 16, fontFamily: 'var(--font-sans)', color: 'var(--warning)', letterSpacing: 1 }}>
-            PAUSED
+            {t('record_paused')}
           </span>
         )}
       </div>
@@ -250,7 +251,7 @@ export default function RecordView({ onStart }: RecordViewProps): React.ReactEle
               </option>
               {devices.map(d => (
                 <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || `Device ${d.deviceId.substring(0,8)}`}
+                  {d.label || `${t('record_microphone_label')} ${d.deviceId.substring(0,8)}`}
                 </option>
               ))}
             </select>
@@ -300,11 +301,6 @@ export default function RecordView({ onStart }: RecordViewProps): React.ReactEle
               )}
             </div>
           )}
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'var(--crust)', borderRadius: 'var(--radius-sm)', fontSize: 12, color: 'var(--overlay0)' }}>
-            <span>🔇</span>
-            System audio capture unavailable (naudiodon not available for Electron 36)
-          </div>
         </div>
       </div>
     </div>
