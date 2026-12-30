@@ -10,8 +10,10 @@
 // Run this after `electron-builder --publish always`: it finds every release for the
 // tag just pushed, keeps the one with the complete asset set (installer + .blockmap +
 // latest.yml — falling back to whichever has the most assets if none is complete),
-// deletes any duplicates, and publishes the keeper (draft -> false) so releases/latest
-// and electron-updater see it.
+// copies over any asset only a duplicate has (usually the .blockmap, which lets the
+// updater download just what changed), deletes the duplicates, and publishes the keeper
+// (draft -> false) so releases/latest and electron-updater see it. A duplicate whose
+// assets could not all be copied is left in place rather than deleted.
 const https = require('https');
 
 const TAG = process.env.GITHUB_REF_NAME;
@@ -57,6 +59,31 @@ function api(method, path, body) {
   });
 }
 
+// Uses fetch rather than api(): the download redirects to a storage host, and fetch
+// follows that without forwarding the token.
+async function copyAsset(asset, keeper) {
+  const headers = { 'User-Agent': 'meeting-transcriber-release-script', Authorization: `Bearer ${TOKEN}` };
+  const download = await fetch(`https://api.github.com/repos/${REPO}/releases/assets/${asset.id}`, {
+    headers: { ...headers, Accept: 'application/octet-stream' },
+  });
+  if (!download.ok) throw new Error(`download -> HTTP ${download.status}`);
+  const content = Buffer.from(await download.arrayBuffer());
+  if (content.length !== asset.size) throw new Error(`downloaded ${content.length} of ${asset.size} bytes`);
+
+  const upload = await fetch(
+    `https://uploads.github.com/repos/${REPO}/releases/${keeper.id}/assets?name=${encodeURIComponent(asset.name)}`,
+    {
+      method: 'POST',
+      headers: { ...headers, Accept: 'application/vnd.github+json', 'Content-Type': 'application/octet-stream' },
+      body: content,
+    }
+  );
+  if (!upload.ok) throw new Error(`upload -> HTTP ${upload.status}: ${await upload.text()}`);
+  const copied = await upload.json();
+  if (copied.size !== asset.size) throw new Error(`uploaded ${copied.size} of ${asset.size} bytes`);
+  keeper.assets.push(copied);
+}
+
 function isComplete(release) {
   const names = release.assets.map((a) => a.name);
   return EXPECTED_ASSET_SUFFIXES.every((suffix) => names.some((n) => n.endsWith(suffix)));
@@ -87,6 +114,21 @@ function describe(release) {
     console.log(`finalize-github-release: ${matches.length} releases found for tag ${TAG} — keeping ${describe(keeper)}`);
   }
   for (const dup of duplicates) {
+    let allCopied = true;
+    for (const asset of dup.assets) {
+      if (keeper.assets.some((a) => a.name === asset.name)) continue;
+      try {
+        await copyAsset(asset, keeper);
+        console.log(`finalize-github-release: copied ${asset.name} from duplicate release ${dup.id}`);
+      } catch (err) {
+        allCopied = false;
+        console.error(`finalize-github-release: could not copy ${asset.name} from release ${dup.id}: ${err.message}`);
+      }
+    }
+    if (!allCopied) {
+      console.error(`finalize-github-release: leaving duplicate release ${describe(dup)} in place — check it manually.`);
+      continue;
+    }
     console.log(`finalize-github-release: deleting duplicate release ${describe(dup)}`);
     await api('DELETE', `/repos/${REPO}/releases/${dup.id}`);
   }
